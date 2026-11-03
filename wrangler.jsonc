@@ -8,7 +8,7 @@
   "worker_loaders": [{ "binding": "LOADER" }],
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/agents/*"]
+    "run_worker_first": ["/agents/*", "/api/*"]
   },
   "durable_objects": {
     "bindings": [{ "name": "OpenCodeAgent", "class_name": "OpenCodeAgent" }]

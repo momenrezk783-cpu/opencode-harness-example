@@ -15,13 +15,13 @@ import {
   GearIcon,
   GitBranchIcon,
   InfoIcon,
-  ListIcon,
-  MoonIcon,
-  PaperPlaneRightIcon,
-  PlusIcon,
-  StopIcon,
-  SunIcon,
-  XCircleIcon
+  ListBullets as ListIcon,
+  Moon as MoonIcon,
+  PaperPlaneRight as PaperPlaneRightIcon,
+  Plus as PlusIcon,
+  Stop as StopIcon,
+  Sun as SunIcon,
+  XCircle as XCircleIcon
 } from "@phosphor-icons/react";
 import { code } from "@streamdown/code";
 import type { OpenCodeMessage } from "agents/harness/opencode";
@@ -34,23 +34,30 @@ import {
   useOpenCodeSession,
   type LiveText
 } from "./use-opencode-session";
+import type { ModelSelectionPolicy } from "./model-router";
 import "./styles.css";
 
 const OBJECT_KEY = "opencode-harness-object";
 const SESSION_KEY = "opencode-harness-session";
 const ROOT_SESSION = "ses_root";
-const MODEL = "@cf/moonshotai/kimi-k2.7-code";
+const MODEL = "@cf/zai-org/glm-4.7-flash";
 
 const SUGGESTIONS = [
+  {
+    icon: <GearIcon size={15} />,
+    label: "Analyze Workers",
+    value:
+      "Use cloudflare_list_workers and cloudflare_analyze_worker to check all Cloudflare Workers in the account and suggest improvements without making any edits."
+  },
   {
     icon: <FilePlusIcon size={15} />,
     label: "Write a file",
     value:
-      "Write a haiku about Durable Objects to /workspace/haiku.txt, then read it back."
+      "Propose writing a haiku about Durable Objects to /workspace/haiku.txt and ask for my permission first."
   },
   {
     icon: <CodeIcon size={15} />,
-    label: "Run JavaScript",
+    label: "Inspect workspace",
     value:
       "Use exec to run JavaScript that lists /workspace and returns the size of each file."
   },
@@ -319,6 +326,7 @@ function App() {
   const [sessionsOpen, setSessionsOpen] = useState(
     () => window.matchMedia("(min-width: 1100px)").matches
   );
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const {
     status,
@@ -326,11 +334,13 @@ function App() {
     busy,
     pending,
     sessions,
+    modelRouter,
     live,
     error,
     submit: submitPrompt,
     abort,
     create,
+    setModelPolicy,
     fail
   } = useOpenCodeSession(object, session, () => {
     // A session this object does not have, such as one from an old
@@ -345,6 +355,14 @@ function App() {
 
   const connected = status === "open";
   const queued = pending.filter((operation) => operation.status === "queued");
+  const activeModelId = modelRouter?.activeModel.id ?? MODEL;
+  const routerConfig = modelRouter?.config;
+  const availableModels =
+    routerConfig?.providers
+      .filter((provider) => provider.enabled)
+      .flatMap((provider) =>
+        provider.models.map((model) => ({ providerId: provider.id, model }))
+      ) ?? [];
 
   const choose = (next: string) => {
     localStorage.setItem(SESSION_KEY, next);
@@ -453,9 +471,17 @@ function App() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Badge variant="secondary" className="hidden sm:inline-flex">
-                {MODEL.split("/").at(-1)}
-              </Badge>
+              <button
+                type="button"
+                onClick={() => setModelSettingsOpen((open) => !open)}
+                className="cursor-pointer rounded-md"
+                aria-expanded={modelSettingsOpen}
+                aria-label="Model router settings"
+              >
+                <Badge variant="secondary" className="hidden sm:inline-flex">
+                  {activeModelId.split("/").at(-1)}
+                </Badge>
+              </button>
               <Badge variant={connected ? "success" : "secondary"}>
                 {connected
                   ? "Live"
@@ -466,6 +492,72 @@ function App() {
               <ModeToggle />
             </div>
           </div>
+          {modelSettingsOpen && routerConfig ? (
+            <div className="border-t border-kumo-line bg-kumo-elevated px-5 py-3">
+              <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-semibold text-kumo-subtle">Policy</span>
+                    <select
+                      aria-label="Model selection policy"
+                      value={routerConfig.policy}
+                      disabled={!connected}
+                      onChange={(event) =>
+                        setModelPolicy({
+                          policy: event.target.value as ModelSelectionPolicy
+                        })
+                      }
+                      className="rounded-md border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
+                    >
+                      <option value="free-first">Free First</option>
+                      <option value="best-available-free">Best Available Free</option>
+                      <option value="manual">Manual Selection</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-semibold text-kumo-subtle">Model</span>
+                    <select
+                      aria-label="Selected model"
+                      value={`${routerConfig.selected.providerId}::${routerConfig.selected.modelId}`}
+                      disabled={!connected}
+                      onChange={(event) => {
+                        const [providerId, modelId] =
+                          event.target.value.split("::");
+                        if (!providerId || !modelId) return;
+                        setModelPolicy({
+                          policy: "manual",
+                          selected: { providerId, modelId }
+                        });
+                      }}
+                      className="rounded-md border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
+                    >
+                      {availableModels.map(({ providerId, model }) => (
+                        <option
+                          key={`${providerId}::${model.id}`}
+                          value={`${providerId}::${model.id}`}
+                        >
+                          {model.label} ({model.billing === "free" ? "Free" : "Paid"})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={routerConfig.paidModelsApproved}
+                    disabled={!connected}
+                    onChange={(event) =>
+                      setModelPolicy({
+                        paidModelsApproved: event.target.checked
+                      })
+                    }
+                  />
+                  <span className="text-kumo-subtle">Approve paid models</span>
+                </label>
+              </div>
+            </div>
+          ) : null}
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">

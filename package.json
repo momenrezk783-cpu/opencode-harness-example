@@ -24,6 +24,7 @@
     "streamdown": "^2.5.0"
   },
   "devDependencies": {
+    "@babel/core": "^8.1.0",
     "@cloudflare/vite-plugin": "1.62.3",
     "@cloudflare/workers-types": "^5.20261014.1",
     "@tailwindcss/vite": "^4",

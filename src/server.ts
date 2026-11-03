@@ -7,17 +7,22 @@ import { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import { routeAgentRequest } from "agents";
 import { OpenCodeHarness } from "agents/harness/opencode";
 import { Lifecycle } from "agents/lifecycle";
-import { createAI } from "agents/models/opencode";
+import {
+  createModelRouter,
+  loadModelRouterConfig,
+  saveModelRouterConfig,
+  type ModelRouterPatch
+} from "./model-router";
+import { createOperationalToolsPlugin } from "./github-tools";
 import { WebSockets } from "agents/websockets";
+import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
 
-export const MODEL_ID = "@cf/moonshotai/kimi-k2.7-code";
-
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
-  // Workers AI over the AI binding, as an OpenCode provider plugin.
-  readonly ai = createAI({ binding: this.env.AI });
+  // Model routing keeps provider registration separate from session lifecycle.
+  modelRouter = createModelRouter(this.env.AI);
   // Files in the object's own storage. `exec` runs JavaScript in a Worker
   // Loader isolate with no network of its own. `git` turns on
   // `workspace.git`, which `ws:git` uses to clone over HTTPS from the host.
@@ -56,34 +61,131 @@ export class OpenCodeAgent extends DurableObject<Env> {
               entry.cause
             )
         },
-        plugins: [this.ai.plugin, workspacePlugin(this.workspace)]
+        plugins: [
+          ...this.modelRouter.plugins,
+          workspacePlugin(this.workspace),
+          createOperationalToolsPlugin(this.workspace, this.env)
+        ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
     // into its reasoning.
     defaults: {
-      model: this.ai(MODEL_ID, { reasoningEffort: "low" }),
+      model: this.modelRouter.defaultModel,
       agent: "build"
     }
   });
 
   // App glue, not the harness: how this app puts sessions on a socket.
-  readonly sockets = new OpenCodeSessionSockets(this.harness, (tag) =>
-    this.ctx.getWebSockets(tag)
+  readonly sockets = new OpenCodeSessionSockets(
+    this.harness,
+    (tag) => this.ctx.getWebSockets(tag),
+    {
+      getState: () => this.#getModelRouterState(),
+      updateState: (patch) => this.#updateModelRouterState(patch)
+    }
   );
   readonly webSockets = new WebSockets(this.sockets.options());
   readonly lifecycle = Lifecycle.install(this)
     .use(this.webSockets)
     .use(this.harness);
 
+  async #getModelRouterState(): Promise<ModelRouterState> {
+    const storedConfig = await loadModelRouterConfig(this.ctx.storage);
+    this.modelRouter = createModelRouter(this.env.AI, storedConfig);
+    return {
+      config: this.modelRouter.config,
+      activeSelection: this.modelRouter.activeSelection,
+      activeModel: this.modelRouter.defaultModel
+    };
+  }
+
+  async #updateModelRouterState(
+    patch: ModelRouterPatch
+  ): Promise<ModelRouterState> {
+    const current = await loadModelRouterConfig(this.ctx.storage);
+    const candidate = createModelRouter(this.env.AI, {
+      ...current,
+      ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
+      ...(patch.selected !== undefined ? { selected: patch.selected } : {}),
+      ...(patch.paidModelsApproved !== undefined
+        ? { paidModelsApproved: patch.paidModelsApproved }
+        : {})
+    });
+    await saveModelRouterConfig(this.ctx.storage, current, patch);
+    this.modelRouter = candidate;
+    return {
+      config: candidate.config,
+      activeSelection: candidate.activeSelection,
+      activeModel: candidate.defaultModel
+    };
+  }
+
   /** Host startup, after the harness has opened OpenCode. */
   async onStart(): Promise<void> {
+    await this.#getModelRouterState();
     await this.sockets.reattach();
   }
+}
+
+const AUTH_COOKIE_NAME = "mizan_coding_auth";
+
+function parseCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+function isAuthorizedRequest(request: Request, expectedToken: string): boolean {
+  const bearer = request.headers.get("Authorization");
+  if (bearer === `Bearer ${expectedToken}`) return true;
+  const headerToken = request.headers.get("X-Coding-Agent-Token");
+  if (headerToken === expectedToken) return true;
+  const cookieToken = parseCookie(
+    request.headers.get("Cookie"),
+    AUTH_COOKIE_NAME
+  );
+  if (cookieToken === expectedToken) return true;
+  return false;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
+      const url = new URL(request.url);
+      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
+      if (url.pathname === "/api/auth" && request.method === "POST") {
+        if (!requiredToken) {
+          return Response.json({ authenticated: true, mode: "open" });
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          token?: string;
+        };
+        if (typeof body.token !== "string" || body.token !== requiredToken) {
+          return Response.json({ error: "Invalid auth token" }, { status: 401 });
+        }
+        const secure = url.protocol === "https:" ? "; Secure" : "";
+        return new Response(JSON.stringify({ authenticated: true }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(requiredToken)}; Path=/; HttpOnly; SameSite=Strict${secure}`
+          }
+        });
+      }
+
+      if (requiredToken && url.pathname.startsWith("/agents/")) {
+        if (!isAuthorizedRequest(request, requiredToken)) {
+          return Response.json(
+            { error: "Unauthorized: valid CODING_AGENT_AUTH_TOKEN required" },
+            { status: 401 }
+          );
+        }
+      }
+
       return (
         (await routeAgentRequest(request, env, { cors: true })) ??
         new Response("Not found", { status: 404 })
