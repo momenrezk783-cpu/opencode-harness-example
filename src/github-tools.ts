@@ -202,6 +202,160 @@ function decodeBase64Utf8(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+async function cloudflareFetch(
+  env: OperationalToolsEnv,
+  path: string,
+  signal: AbortSignal
+): Promise<unknown> {
+  const cfToken = env.CLOUDFLARE_API_TOKEN?.trim();
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (!cfToken || !accountId) {
+    throw new Error(
+      "`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` must be configured on the Worker to inspect Cloudflare Workers."
+    );
+  }
+  const res = await fetch(
+    `${CLOUDFLARE_API_BASE}/accounts/${encodeURIComponent(accountId)}${path}`,
+    {
+      method: "GET",
+      signal,
+      headers: {
+        Authorization: `Bearer ${cfToken}`,
+        "Content-Type": "application/json"
+      }
+    }
+  );
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(
+      `Cloudflare API GET ${path} failed (${res.status}): ${detail.slice(0, 500)}`
+    );
+  }
+  const payload = (await res.json()) as { result?: unknown };
+  return payload.result ?? payload;
+}
+
+function redactBindings(bindings: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(bindings)) return [];
+  return bindings.map((item) => {
+    if (typeof item !== "object" || item === null) return {};
+    const record = item as Record<string, unknown>;
+    const sanitized: Record<string, unknown> = {
+      name: record.name,
+      type: record.type
+    };
+    if (typeof record.class_name === "string") {
+      sanitized.class_name = record.class_name;
+    }
+    if (typeof record.script_name === "string") {
+      sanitized.script_name = record.script_name;
+    }
+    if (typeof record.namespace_id === "string") {
+      sanitized.namespace_id = record.namespace_id;
+    }
+    if (typeof record.bucket_name === "string") {
+      sanitized.bucket_name = record.bucket_name;
+    }
+    if (
+      record.type === "secret_text" ||
+      record.type === "plain_text" ||
+      "text" in record
+    ) {
+      sanitized.value = "[REDACTED_IN_SAFE_FRAME]";
+    }
+    return sanitized;
+  });
+}
+
+function analyzeWorkerMetadata(
+  workerName: string,
+  settings: Record<string, unknown>,
+  schedules: unknown
+): {
+  readonly workerName: string;
+  readonly compatibilityDate: string | null;
+  readonly compatibilityFlags: readonly string[];
+  readonly bindingsCount: number;
+  readonly observabilityEnabled: boolean;
+  readonly findings: readonly string[];
+  readonly suggestions: readonly string[];
+} {
+  const findings: string[] = [];
+  const suggestions: string[] = [];
+  const compatibilityDate =
+    typeof settings.compatibility_date === "string"
+      ? settings.compatibility_date
+      : null;
+  const compatibilityFlags = Array.isArray(settings.compatibility_flags)
+    ? settings.compatibility_flags.map(String)
+    : [];
+  const bindings = redactBindings(settings.bindings);
+  const observability =
+    typeof settings.observability === "object" &&
+    settings.observability !== null
+      ? (settings.observability as Record<string, unknown>)
+      : undefined;
+  const observabilityEnabled = Boolean(observability?.enabled);
+
+  if (!compatibilityDate) {
+    findings.push("Missing `compatibility_date` in Worker settings.");
+    suggestions.push(
+      "Pin a recent `compatibility_date` (e.g. 2026-06-11) to ensure deterministic workerd runtime behavior."
+    );
+  } else if (compatibilityDate < "2025-01-01") {
+    findings.push(`Outdated compatibility_date (${compatibilityDate}).`);
+    suggestions.push(
+      "Upgrade `compatibility_date` after staging verification to pick up modern runtime fixes and security defaults."
+    );
+  }
+
+  if (!compatibilityFlags.includes("nodejs_compat")) {
+    suggestions.push(
+      "Consider enabling `nodejs_compat` if the Worker or its SDKs rely on Node.js built-ins."
+    );
+  }
+
+  if (!observabilityEnabled) {
+    findings.push("Worker observability logs are not enabled.");
+    suggestions.push(
+      'Enable `"observability": { "enabled": true }` in wrangler config for production diagnostics and error tracking.'
+    );
+  }
+
+  const plainTextSecrets = bindings.filter(
+    (b) =>
+      b.type === "plain_text" &&
+      typeof b.name === "string" &&
+      /(?:TOKEN|SECRET|KEY|PASSWORD|AUTH)/i.test(b.name)
+  );
+  if (plainTextSecrets.length > 0) {
+    findings.push(
+      `Sensitive-looking binding(s) configured as plain_text instead of secret_text: ${plainTextSecrets.map((b) => b.name).join(", ")}.`
+    );
+    suggestions.push(
+      "Migrate sensitive plain_text bindings to encrypted Wrangler secrets (`wrangler_secret_put`)."
+    );
+  }
+
+  if (Array.isArray(schedules) && schedules.length > 0) {
+    findings.push(`Configured with ${schedules.length} cron schedule(s).`);
+  }
+
+  if (findings.length === 0) {
+    findings.push("No configuration anomalies detected.");
+  }
+
+  return {
+    workerName,
+    compatibilityDate,
+    compatibilityFlags,
+    bindingsCount: bindings.length,
+    observabilityEnabled,
+    findings,
+    suggestions
+  };
+}
+
 interface DeclaredOperationalTool {
   readonly name: string;
   readonly description: string;
@@ -249,6 +403,177 @@ export function createOperationalToolsPlugin(
   };
 
   const tools: readonly DeclaredOperationalTool[] = [
+    {
+      name: "cloudflare_list_workers",
+      description:
+        "Safe Frame Read-Only: List all Cloudflare Workers in the account with compatibility dates, handlers, and modification timestamps.",
+      parameters: {
+        type: "object",
+        properties: {}
+      },
+      async execute(_args, signal) {
+        const result = await cloudflareFetch(env, "/workers/scripts", signal);
+        const scripts = Array.isArray(result) ? result : [];
+        return JSON.stringify(
+          {
+            mode: "safe-frame-read-only",
+            count: scripts.length,
+            workers: scripts.map((item: Record<string, unknown>) => ({
+              id: item.id,
+              createdOn: item.created_on,
+              modifiedOn: item.modified_on,
+              compatibilityDate: item.compatibility_date,
+              compatibilityFlags: item.compatibility_flags,
+              usageModel: item.usage_model,
+              handlers: item.handlers,
+              hasModules: item.has_modules
+            }))
+          },
+          null,
+          2
+        );
+      }
+    },
+    {
+      name: "cloudflare_inspect_worker",
+      description:
+        "Safe Frame Read-Only: Inspect a Cloudflare Worker's settings, bindings (secrets automatically redacted), cron schedules, and recent deployments.",
+      parameters: {
+        type: "object",
+        properties: {
+          workerName: {
+            type: "string",
+            description: "Name of the Cloudflare Worker script to inspect."
+          }
+        },
+        required: ["workerName"]
+      },
+      async execute(args, signal) {
+        const workerName = assertSafeSegment(
+          String(args.workerName ?? ""),
+          "workerName"
+        );
+        const [settingsRaw, deploymentsRaw, schedulesRaw] = await Promise.all([
+          cloudflareFetch(
+            env,
+            `/workers/scripts/${encodeURIComponent(workerName)}/settings`,
+            signal
+          ).catch((err: unknown) => ({
+            error: err instanceof Error ? err.message : String(err)
+          })),
+          cloudflareFetch(
+            env,
+            `/workers/scripts/${encodeURIComponent(workerName)}/deployments`,
+            signal
+          ).catch(() => null),
+          cloudflareFetch(
+            env,
+            `/workers/scripts/${encodeURIComponent(workerName)}/schedules`,
+            signal
+          ).catch(() => null)
+        ]);
+        const settings =
+          typeof settingsRaw === "object" && settingsRaw !== null
+            ? (settingsRaw as Record<string, unknown>)
+            : {};
+        return JSON.stringify(
+          {
+            mode: "safe-frame-read-only",
+            workerName,
+            compatibilityDate: settings.compatibility_date ?? null,
+            compatibilityFlags: settings.compatibility_flags ?? [],
+            usageModel: settings.usage_model ?? null,
+            observability: settings.observability ?? null,
+            placement: settings.placement ?? null,
+            bindings: redactBindings(settings.bindings),
+            schedules: schedulesRaw,
+            deployments: deploymentsRaw
+          },
+          null,
+          2
+        );
+      }
+    },
+    {
+      name: "cloudflare_analyze_worker",
+      description:
+        "Safe Frame Read-Only: Check and analyze one or all Cloudflare Workers in the account and generate security, runtime, and architecture improvement suggestions without modifying anything.",
+      parameters: {
+        type: "object",
+        properties: {
+          workerName: {
+            type: "string",
+            description:
+              "Optional Cloudflare Worker name. If omitted, analyzes all Workers in the account."
+          }
+        }
+      },
+      async execute(args, signal) {
+        const singleWorker =
+          typeof args.workerName === "string" && args.workerName.trim()
+            ? assertSafeSegment(args.workerName, "workerName")
+            : undefined;
+
+        const targetNames: string[] = [];
+        if (singleWorker) {
+          targetNames.push(singleWorker);
+        } else {
+          const listResult = await cloudflareFetch(
+            env,
+            "/workers/scripts",
+            signal
+          );
+          if (Array.isArray(listResult)) {
+            for (const item of listResult) {
+              if (
+                typeof item === "object" &&
+                item !== null &&
+                typeof (item as { id?: unknown }).id === "string"
+              ) {
+                targetNames.push((item as { id: string }).id);
+              }
+            }
+          }
+        }
+
+        const reports = [];
+        for (const name of targetNames) {
+          const [settingsRaw, schedulesRaw] = await Promise.all([
+            cloudflareFetch(
+              env,
+              `/workers/scripts/${encodeURIComponent(name)}/settings`,
+              signal
+            ).catch(() => ({})),
+            cloudflareFetch(
+              env,
+              `/workers/scripts/${encodeURIComponent(name)}/schedules`,
+              signal
+            ).catch(() => [])
+          ]);
+          const settings =
+            typeof settingsRaw === "object" && settingsRaw !== null
+              ? (settingsRaw as Record<string, unknown>)
+              : {};
+          const schedules =
+            typeof schedulesRaw === "object" &&
+            schedulesRaw !== null &&
+            "schedules" in schedulesRaw
+              ? (schedulesRaw as { schedules?: unknown }).schedules
+              : schedulesRaw;
+          reports.push(analyzeWorkerMetadata(name, settings, schedules));
+        }
+
+        return JSON.stringify(
+          {
+            mode: "safe-frame-read-only",
+            analyzedCount: reports.length,
+            reports
+          },
+          null,
+          2
+        );
+      }
+    },
     {
       name: "github_read",
       description:
@@ -322,7 +647,7 @@ export function createOperationalToolsPlugin(
     {
       name: "github_write",
       description:
-        "Create, update, or delete a file in a GitHub repository branch. Requires confirmation before writing to default branches.",
+        "Safe Frame Mutating Action: Create, update, or delete a file in a GitHub repository branch. Strictly requires explicit user permission (`confirmed: true`).",
       parameters: {
         type: "object",
         properties: {
@@ -354,7 +679,7 @@ export function createOperationalToolsPlugin(
           confirmed: {
             type: "boolean",
             description:
-              "Set to true after user confirms the repository write operation."
+              "Must be true after explicit user permission for this repository edit."
           }
         },
         required: ["owner", "repo", "path", "branch", "message"]
@@ -370,13 +695,11 @@ export function createOperationalToolsPlugin(
         if (!message) throw new Error("Commit message is required.");
         const action = args.action === "delete" ? "delete" : "upsert";
 
-        if (branch === "main" || branch === "master") {
-          const gate = requireConfirmation(
-            args.confirmed,
-            `github_write (${action}) on protected branch ${owner}/${repo}@${branch}:${path}`
-          );
-          if (gate) return gate;
-        }
+        const gate = requireConfirmation(
+          args.confirmed,
+          `github_write (${action}) on ${owner}/${repo}@${branch}:${path} — "${message}"`
+        );
+        if (gate) return gate;
 
         const encodedPath = path
           .split("/")
@@ -470,7 +793,7 @@ export function createOperationalToolsPlugin(
     {
       name: "github_create_branch",
       description:
-        "Create a new branch in a GitHub repository from a base branch or ref.",
+        "Safe Frame Mutating Action: Create a new branch in a GitHub repository from a base branch or ref. Requires explicit user permission (`confirmed: true`).",
       parameters: {
         type: "object",
         properties: {
@@ -480,6 +803,11 @@ export function createOperationalToolsPlugin(
           fromRef: {
             type: "string",
             description: "Base branch name (defaults to 'main')."
+          },
+          confirmed: {
+            type: "boolean",
+            description:
+              "Must be true after explicit user permission to create the branch."
           }
         },
         required: ["owner", "repo", "branch"]
@@ -498,6 +826,11 @@ export function createOperationalToolsPlugin(
         if (!branch || branch.includes("..")) {
           throw new Error(`Invalid branch name "${branch}"`);
         }
+        const gate = requireConfirmation(
+          args.confirmed,
+          `github_create_branch "${branch}" from "${fromRef}" in ${owner}/${repo}`
+        );
+        if (gate) return gate;
         const baseRes = await githubFetch(
           env,
           `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(fromRef)}`,

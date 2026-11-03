@@ -49,7 +49,7 @@
 
 ## Operational Tools, Model Router Persistence & Auth Boundary (2026-11-03)
 
-- Added `src/github-tools.ts` (`mizan.operational-tools` plugin): `github_read`, `github_write`, `github_create_branch`, `github_create_pr`, `github_list_files`, `github_get_diff`, allowlisted/confirmation-gated `run_shell_command`, `wrangler_deploy`, `trigger_github_action`, and `wrangler_secret_put`. Added `read_file` and `write_file` tool aliases in `src/workspace.ts`.
+- Added `src/github-tools.ts` (`mizan.operational-tools` plugin): read-only Cloudflare Worker inspection/analysis across the account (`cloudflare_list_workers`, `cloudflare_inspect_worker` with secret redaction, `cloudflare_analyze_worker`), read-only GitHub inspection (`github_read`, `github_list_files`, `github_get_diff`), and Safe Frame permission-gated (`confirmed: true`) mutating tools (`github_write`, `github_create_branch`, `github_create_pr`, `run_shell_command`, `wrangler_deploy`, `trigger_github_action`, `wrangler_secret_put`). Added `read_file` and `write_file` aliases and Safe Frame confirmation gating on `write`, `write_file`, `edit`, and `delete` in `src/workspace.ts`.
 - Added Durable Object storage persistence (`mizan:model-router-config`) in `src/model-router.ts` and wired live `model_router` state + `set_model_policy` updates through `src/protocol.ts`, `src/sockets.ts`, `src/server.ts`, `src/use-opencode-session.ts`, and `src/client.tsx`.
 - Added optional `CODING_AGENT_AUTH_TOKEN` boundary in `src/server.ts` (`Authorization: Bearer`, `X-Coding-Agent-Token`, or `HttpOnly` cookie via `POST /api/auth`).
 - Validation: `npm run typecheck`, `npm run build`, and `git diff --check` all passed.

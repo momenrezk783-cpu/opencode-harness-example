@@ -145,24 +145,31 @@ storage persistence (`mizan:model-router-config`), and interactive browser UI
 controls for policy (`free-first`, `best-available-free`, `manual`), model
 selection, and paid-model approval.
 
-## Operational & GitHub Tools
+## Operational, Cloudflare Worker Analysis & GitHub Tools (Safe Frame)
 
-`src/github-tools.ts` registers an OpenCode plugin (`mizan.operational-tools`)
-with:
+`src/github-tools.ts` and `src/workspace.ts` enforce a **Safe Frame** policy:
+read, inspection, and analysis tools run freely (with secret values redacted),
+while any edit, branch creation, PR, shell execution, deployment, or secret
+mutation strictly requires explicit user permission (`confirmed: true`).
 
-- **GitHub Tools:** `github_read`, `github_write` (confirmation-gated on
-  `main`/`master`), `github_create_branch`, `github_create_pr`
-  (confirmation-gated), `github_list_files`, and `github_get_diff`, backed by
-  the server-side `GITHUB_TOKEN` secret and optional `GITHUB_ALLOWED_REPOS`
-  allowlist.
+- **Cloudflare Workers Account-Wide Inspection & Analysis (Read-Only):**
+  `cloudflare_list_workers`, `cloudflare_inspect_worker` (redacting secret/plain
+  values as `[REDACTED_IN_SAFE_FRAME]`), and `cloudflare_analyze_worker`
+  (auditing one or all Workers in `CLOUDFLARE_ACCOUNT_ID` for compatibility
+  dates, `nodejs_compat`, observability, and binding security).
+- **GitHub Tools:** Read-only `github_read`, `github_list_files`, and
+  `github_get_diff`; permission-gated `github_write`, `github_create_branch`,
+  and `github_create_pr` (`confirmed: true`), backed by `GITHUB_TOKEN` and
+  optional `GITHUB_ALLOWED_REPOS`.
 - **Allowlisted & Confirmed Shell Tool:** `run_shell_command` enforces a strict
   command allowlist (`ls`, `cat`, `pwd`, `git`, `npm`, `wrangler`), blocks
   destructive commands (`rm`, `sudo`, system file paths, shell injection), and
   requires explicit user confirmation (`confirmed: true`) before running.
 - **Deployment Tools:** `wrangler_deploy`, `trigger_github_action`, and
   `wrangler_secret_put` (all gated by `confirmed: true`).
-- **Workspace Tool Aliases:** `src/workspace.ts` also registers `read_file` and
-  `write_file` aliases alongside `read`, `write`, `edit`, `find`, and `grep`.
+- **Workspace Tools:** `read`, `read_file`, `ls`, `find`, and `grep` run
+  read-only; mutating tools (`write`, `write_file`, `edit`, `delete`) require
+  `confirmed: true`.
 - **Optional Auth Boundary:** When `CODING_AGENT_AUTH_TOKEN` is configured on
   the Worker, `/agents/*` requests require a matching `Authorization: Bearer`,
   `X-Coding-Agent-Token` header, or `HttpOnly` cookie obtained via

@@ -44,14 +44,20 @@ const MODEL = "@cf/zai-org/glm-4.7-flash";
 
 const SUGGESTIONS = [
   {
+    icon: <GearIcon size={15} />,
+    label: "Analyze Workers",
+    value:
+      "Use cloudflare_list_workers and cloudflare_analyze_worker to check all Cloudflare Workers in the account and suggest improvements without making any edits."
+  },
+  {
     icon: <FilePlusIcon size={15} />,
     label: "Write a file",
     value:
-      "Write a haiku about Durable Objects to /workspace/haiku.txt, then read it back."
+      "Propose writing a haiku about Durable Objects to /workspace/haiku.txt and ask for my permission first."
   },
   {
     icon: <CodeIcon size={15} />,
-    label: "Run JavaScript",
+    label: "Inspect workspace",
     value:
       "Use exec to run JavaScript that lists /workspace and returns the size of each file."
   },

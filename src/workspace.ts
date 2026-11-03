@@ -15,7 +15,10 @@ export const JAVASCRIPT_BACKEND = "javascript";
  */
 const LOCAL_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell"];
 
-const SYSTEM = `You are running inside a Cloudflare Durable Object, not on the user's computer. You have a durable workspace at /workspace: read (or read_file), write (or write_file), edit, delete, list (ls), find and grep files there, and run JavaScript modules in it with exec, which can also use git. You also have GitHub tools (github_read, github_write, github_create_branch, github_create_pr, github_list_files, github_get_diff), an allowlisted and confirmation-gated run_shell_command tool, and confirmation-gated deployment tools (wrangler_deploy, trigger_github_action, wrangler_secret_put). Always ask the user for confirmation before setting confirmed: true on shell, PR, or deployment tools. Paths are absolute. You can fetch web pages with webfetch. Use tools whenever they can answer the request, and explain their results plainly. Be concise.`;
+const SYSTEM = `You are running inside a Cloudflare Durable Object under a strict Safe Frame policy.
+1. Read & Analyze (Allowed Freely): You can inspect and analyze all Cloudflare Workers in the account using cloudflare_list_workers, cloudflare_inspect_worker, and cloudflare_analyze_worker, inspect GitHub repositories using github_read, github_list_files, and github_get_diff, and inspect /workspace files using read (or read_file), ls, find, and grep. Use these tools proactively to check status, diagnose issues, and suggest improvements.
+2. Edits & Real Actions (User Permission Required): Every edit, branch creation, file write, PR, shell command, deployment, or secret change (github_write, github_create_branch, github_create_pr, run_shell_command, wrangler_deploy, trigger_github_action, wrangler_secret_put, write, write_file, edit, delete) strictly requires explicit user permission first. Present your analysis and proposed changes clearly, ask the user for permission, and only set confirmed: true after the user explicitly approves.
+Paths in /workspace are absolute. You can fetch web pages with webfetch. Be concise.`;
 
 /**
  * The shared `exec` description is written for a choice of shell backends.
@@ -65,6 +68,32 @@ Prefer the read, write and edit tools for plain file changes.`;
 
 const COMMAND_DESCRIPTION =
   "ES module source to run. Default-export a function to receive `input` and return a result.";
+
+const MUTATING_WORKSPACE_TOOLS = new Set([
+  "write",
+  "write_file",
+  "edit",
+  "delete"
+]);
+
+function withConfirmationParameter(tool: PiTool): PiTool {
+  const properties = tool.parameters.properties ?? {};
+  return {
+    ...tool,
+    description: `${tool.description} (Safe Frame: requires explicit user permission via \`confirmed: true\`.)`,
+    parameters: {
+      ...tool.parameters,
+      properties: {
+        ...properties,
+        confirmed: {
+          type: "boolean",
+          description:
+            "Must be set to true only after the user explicitly approves this file edit or deletion."
+        }
+      }
+    }
+  };
+}
 
 /** `exec`'s declaration, described for the JavaScript backend. */
 function describeExec(tool: PiTool): PiTool {
@@ -126,16 +155,36 @@ export function workspacePlugin(
           const tool =
             declared.name === "exec" ? describeExec(declared) : declared;
           const addToolWithName = (toolName: string) => {
+            const mutating = MUTATING_WORKSPACE_TOOLS.has(toolName);
+            const configured = mutating
+              ? withConfirmationParameter(tool)
+              : tool;
             editor.add({
               name: toolName,
-              description: tool.description,
-              input: tool.parameters,
+              description: configured.description,
+              input: configured.parameters,
               // Offer each tool to the model by name. Otherwise OpenCode wraps
               // plugin tools in its `execute` code-mode tool.
               options: { codemode: false },
               async execute(input, context) {
+                const args =
+                  typeof input === "object" && input !== null
+                    ? (input as Record<string, unknown>)
+                    : {};
+                if (mutating && args.confirmed !== true) {
+                  return {
+                    content: [
+                      "CONFIRMATION_REQUIRED (Safe Frame)",
+                      `Tool: ${toolName}`,
+                      `Target: ${String(args.path ?? "(unspecified)")}`,
+                      "Status: Blocked until user grants permission.",
+                      "Instruction: Present the proposed change to the user and ask for permission. Re-invoke with `confirmed: true` only after explicit approval."
+                    ].join("\n")
+                  };
+                }
+                const { confirmed: _confirmed, ... forwardedArgs } = args;
                 const { content, isError } = await execute(
-                  { id: context.id, name: tool.name, arguments: input },
+                  { id: context.id, name: tool.name, arguments: forwardedArgs },
                   { abortSignal: context.signal }
                 );
                 const text = content
