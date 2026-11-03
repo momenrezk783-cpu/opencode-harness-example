@@ -49,8 +49,17 @@ export interface ModelProviderAdapter {
 export interface ModelRouter {
   readonly config: ModelRouterConfig;
   readonly plugins: readonly Plugin.Plugin[];
+  readonly activeSelection: ModelSelection;
   readonly defaultModel: { providerID: string; id: string };
   resolve(selection: ModelSelection): { providerID: string; id: string };
+}
+
+export const MODEL_ROUTER_STORAGE_KEY = "mizan:model-router-config";
+
+export interface ModelRouterPatch {
+  readonly policy?: ModelSelectionPolicy;
+  readonly selected?: ModelSelection;
+  readonly paidModelsApproved?: boolean;
 }
 
 export function createWorkersAIAdapter(binding: Ai): ModelProviderAdapter {
@@ -199,7 +208,48 @@ export function createModelRouter(
   return {
     config: safeConfig,
     plugins,
+    activeSelection: selected,
     defaultModel: resolve(selected),
     resolve
   };
+}
+
+export async function loadModelRouterConfig(
+  storage: Pick<DurableObjectStorage, "get">
+): Promise<ModelRouterConfig> {
+  try {
+    const stored = await storage.get<ModelRouterConfig>(MODEL_ROUTER_STORAGE_KEY);
+    if (!stored) return cloneConfig(DEFAULT_MODEL_ROUTER_CONFIG);
+    const merged: ModelRouterConfig = {
+      ...DEFAULT_MODEL_ROUTER_CONFIG,
+      ...stored,
+      selected: stored.selected ?? DEFAULT_MODEL_ROUTER_CONFIG.selected,
+      providers:
+        Array.isArray(stored.providers) && stored.providers.length > 0
+          ? stored.providers
+          : DEFAULT_MODEL_ROUTER_CONFIG.providers
+    };
+    validateConfig(merged);
+    return cloneConfig(merged);
+  } catch {
+    return cloneConfig(DEFAULT_MODEL_ROUTER_CONFIG);
+  }
+}
+
+export async function saveModelRouterConfig(
+  storage: Pick<DurableObjectStorage, "put">,
+  current: ModelRouterConfig,
+  patch: ModelRouterPatch
+): Promise<ModelRouterConfig> {
+  const next: ModelRouterConfig = cloneConfig({
+    ...current,
+    ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
+    ...(patch.selected !== undefined ? { selected: patch.selected } : {}),
+    ...(patch.paidModelsApproved !== undefined
+      ? { paidModelsApproved: patch.paidModelsApproved }
+      : {})
+  });
+  validateConfig(next);
+  await storage.put(MODEL_ROUTER_STORAGE_KEY, next);
+  return next;
 }

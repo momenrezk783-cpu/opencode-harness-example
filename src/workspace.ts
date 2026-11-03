@@ -15,7 +15,7 @@ export const JAVASCRIPT_BACKEND = "javascript";
  */
 const LOCAL_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell"];
 
-const SYSTEM = `You are running inside a Cloudflare Durable Object, not on the user's computer. You have a durable workspace at /workspace: read, write, edit, delete, list (ls), find and grep files there, and run JavaScript modules in it with exec, which can also use git. Paths are absolute. You can fetch web pages with webfetch. Use tools whenever they can answer the request, and explain their results plainly. Be concise.`;
+const SYSTEM = `You are running inside a Cloudflare Durable Object, not on the user's computer. You have a durable workspace at /workspace: read (or read_file), write (or write_file), edit, delete, list (ls), find and grep files there, and run JavaScript modules in it with exec, which can also use git. You also have GitHub tools (github_read, github_write, github_create_branch, github_create_pr, github_list_files, github_get_diff), an allowlisted and confirmation-gated run_shell_command tool, and confirmation-gated deployment tools (wrangler_deploy, trigger_github_action, wrangler_secret_put). Always ask the user for confirmation before setting confirmed: true on shell, PR, or deployment tools. Paths are absolute. You can fetch web pages with webfetch. Use tools whenever they can answer the request, and explain their results plainly. Be concise.`;
 
 /**
  * The shared `exec` description is written for a choice of shell backends.
@@ -125,25 +125,30 @@ export function workspacePlugin(
         for (const declared of tools) {
           const tool =
             declared.name === "exec" ? describeExec(declared) : declared;
-          editor.add({
-            name: tool.name,
-            description: tool.description,
-            input: tool.parameters,
-            // Offer each tool to the model by name. Otherwise OpenCode wraps
-            // plugin tools in its `execute` code-mode tool.
-            options: { codemode: false },
-            async execute(input, context) {
-              const { content, isError } = await execute(
-                { id: context.id, name: tool.name, arguments: input },
-                { abortSignal: context.signal }
-              );
-              const text = content
-                .map((part) => (part.type === "text" ? part.text : ""))
-                .join("\n");
-              if (isError) throw new Error(text || `${tool.name} failed`);
-              return { content: text };
-            }
-          });
+          const addToolWithName = (toolName: string) => {
+            editor.add({
+              name: toolName,
+              description: tool.description,
+              input: tool.parameters,
+              // Offer each tool to the model by name. Otherwise OpenCode wraps
+              // plugin tools in its `execute` code-mode tool.
+              options: { codemode: false },
+              async execute(input, context) {
+                const { content, isError } = await execute(
+                  { id: context.id, name: tool.name, arguments: input },
+                  { abortSignal: context.signal }
+                );
+                const text = content
+                  .map((part) => (part.type === "text" ? part.text : ""))
+                  .join("\n");
+                if (isError) throw new Error(text || `${tool.name} failed`);
+                return { content: text };
+              }
+            });
+          };
+          addToolWithName(tool.name);
+          if (tool.name === "read") addToolWithName("read_file");
+          if (tool.name === "write") addToolWithName("write_file");
         }
       });
     }

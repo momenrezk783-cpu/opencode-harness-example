@@ -140,6 +140,30 @@ credits, is marked paid, and is not selected without paid-model approval. `manua
 GPT OSS is intentionally not registered until its exact model ID and paid
 approval policy are confirmed.
 
-This phase establishes the provider-adapter and routing core; an interactive
-provider settings UI and persistence of provider configuration are not yet
-implemented.
+This phase establishes the provider-adapter and routing core, Durable Object
+storage persistence (`mizan:model-router-config`), and interactive browser UI
+controls for policy (`free-first`, `best-available-free`, `manual`), model
+selection, and paid-model approval.
+
+## Operational & GitHub Tools
+
+`src/github-tools.ts` registers an OpenCode plugin (`mizan.operational-tools`)
+with:
+
+- **GitHub Tools:** `github_read`, `github_write` (confirmation-gated on
+  `main`/`master`), `github_create_branch`, `github_create_pr`
+  (confirmation-gated), `github_list_files`, and `github_get_diff`, backed by
+  the server-side `GITHUB_TOKEN` secret and optional `GITHUB_ALLOWED_REPOS`
+  allowlist.
+- **Allowlisted & Confirmed Shell Tool:** `run_shell_command` enforces a strict
+  command allowlist (`ls`, `cat`, `pwd`, `git`, `npm`, `wrangler`), blocks
+  destructive commands (`rm`, `sudo`, system file paths, shell injection), and
+  requires explicit user confirmation (`confirmed: true`) before running.
+- **Deployment Tools:** `wrangler_deploy`, `trigger_github_action`, and
+  `wrangler_secret_put` (all gated by `confirmed: true`).
+- **Workspace Tool Aliases:** `src/workspace.ts` also registers `read_file` and
+  `write_file` aliases alongside `read`, `write`, `edit`, `find`, and `grep`.
+- **Optional Auth Boundary:** When `CODING_AGENT_AUTH_TOKEN` is configured on
+  the Worker, `/agents/*` requests require a matching `Authorization: Bearer`,
+  `X-Coding-Agent-Token` header, or `HttpOnly` cookie obtained via
+  `POST /api/auth`.

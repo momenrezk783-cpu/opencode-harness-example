@@ -4,6 +4,11 @@ interface __BaseEnv_Env {
   LOADER: WorkerLoader;
   AI: Ai;
   OpenCodeAgent: DurableObjectNamespace<import("./src/server").OpenCodeAgent>;
+  GITHUB_TOKEN?: string;
+  GITHUB_ALLOWED_REPOS?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CODING_AGENT_AUTH_TOKEN?: string;
 }
 declare namespace Cloudflare {
   interface GlobalProps {
