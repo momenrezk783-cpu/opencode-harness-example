@@ -16,8 +16,8 @@ This example is the only documentation for them for now.
   ```ts
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
-      OpenCodeWorkerd.create({ storage, plugins: [this.ai.plugin] }),
-    defaults: { model: this.ai("@cf/moonshotai/kimi-k2.7-code") }
+      OpenCodeWorkerd.create({ storage, plugins: [...this.modelRouter.plugins] }),
+    defaults: { model: this.modelRouter.defaultModel }
   });
   ```
 
@@ -67,8 +67,8 @@ This example is the only documentation for them for now.
 ## Run locally
 
 ```sh
-pnpm install
-pnpm run start
+npm install --legacy-peer-deps
+npm run start
 ```
 
 The example uses the remote Workers AI binding, which may incur Workers AI
@@ -81,6 +81,31 @@ chats and another's: anyone who has it can read and use them. A real app
 routes to an object the user is authorized for, and puts quotas on prompts:
 this example only caps a prompt at 100,000 characters. OpenCode adds
 about 3.7 MB (gzip) to the Worker, so deploying needs the Workers Paid plan.
+
+## Deploy
+
+Pushing to `main` or `feat/mizan-model-router`, or running the **Deploy to
+Cloudflare** workflow manually, builds and deploys the Worker through
+`.github/workflows/deploy.yml`.
+
+Add these repository secrets under **Settings → Secrets and variables →
+Actions**:
+
+- `CLOUDFLARE_API_TOKEN`: API token with **Workers Scripts:Edit** and access
+  to the account.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account id.
+
+Runtime secrets are separate from the deploy credentials and persist across
+deployments. Set them once in Cloudflare, for example with
+`npx wrangler secret put GITHUB_TOKEN`:
+
+- `GITHUB_TOKEN` and optional `GITHUB_ALLOWED_REPOS` for the GitHub tools.
+- `CLOUDFLARE_API_TOKEN` (a read-only token) and `CLOUDFLARE_ACCOUNT_ID` for
+  the Worker analysis tools.
+- optional `CODING_AGENT_AUTH_TOKEN` for the `/agents/*` auth boundary.
+
+For a local deploy, run `npm install --legacy-peer-deps` once, then
+`npx wrangler login` and `npm run deploy`.
 
 ## What to try
 
@@ -119,3 +144,58 @@ model sometimes starts over or wraps up early.
 `vite.config.ts` stubs one file inside `effect`, which OpenCode is built on:
 the Scalar API reference UI, which Vite's import analysis can't parse and
 OpenCode never serves here. Wrangler builds the Worker without the stub.
+
+## Model routing
+
+`src/model-router.ts` separates model policy and provider metadata from the
+OpenCode session/socket layer. Provider adapters expose a stable provider ID,
+an OpenCode plugin, and a model resolver; `createModelRouter` accepts an
+adapter list so additional providers can be plugged in without changing the
+session lifecycle. Provider configuration records a base URL, auth type
+(`bearer`, `api-key`, or `none`), model IDs, billing classification, and
+optional model priority. Credentials are deliberately not stored in this
+configuration.
+
+The initial adapter is Cloudflare Workers AI. The default is
+`@cf/zai-org/glm-4.7-flash`, which supports function calling and is eligible
+for Workers Free (subject to the daily Neurons allocation and usage limits);
+`@cf/moonshotai/kimi-k2.7-code` requires Workers Paid or prepaid AI Gateway
+credits, is marked paid, and is not selected without paid-model approval. `manual`, `free-first`, and
+`best-available-free` selection policies are represented in the router.
+GPT OSS is intentionally not registered until its exact model ID and paid
+approval policy are confirmed.
+
+This phase establishes the provider-adapter and routing core, Durable Object
+storage persistence (`mizan:model-router-config`), and interactive browser UI
+controls for policy (`free-first`, `best-available-free`, `manual`), model
+selection, and paid-model approval.
+
+## Operational, Cloudflare Worker Analysis & GitHub Tools (Safe Frame)
+
+`src/github-tools.ts` and `src/workspace.ts` enforce a **Safe Frame** policy:
+read, inspection, and analysis tools run freely (with secret values redacted),
+while any edit, branch creation, PR, shell execution, deployment, or secret
+mutation strictly requires explicit user permission (`confirmed: true`).
+
+- **Cloudflare Workers Account-Wide Inspection & Analysis (Read-Only):**
+  `cloudflare_list_workers`, `cloudflare_inspect_worker` (redacting secret/plain
+  values as `[REDACTED_IN_SAFE_FRAME]`), and `cloudflare_analyze_worker`
+  (auditing one or all Workers in `CLOUDFLARE_ACCOUNT_ID` for compatibility
+  dates, `nodejs_compat`, observability, and binding security).
+- **GitHub Tools:** Read-only `github_read`, `github_list_files`, and
+  `github_get_diff`; permission-gated `github_write`, `github_create_branch`,
+  and `github_create_pr` (`confirmed: true`), backed by `GITHUB_TOKEN` and
+  optional `GITHUB_ALLOWED_REPOS`.
+- **Allowlisted & Confirmed Shell Tool:** `run_shell_command` enforces a strict
+  command allowlist (`ls`, `cat`, `pwd`, `git`, `npm`, `wrangler`), blocks
+  destructive commands (`rm`, `sudo`, system file paths, shell injection), and
+  requires explicit user confirmation (`confirmed: true`) before running.
+- **Deployment Tools:** `wrangler_deploy`, `trigger_github_action`, and
+  `wrangler_secret_put` (all gated by `confirmed: true`).
+- **Workspace Tools:** `read`, `read_file`, `ls`, `find`, and `grep` run
+  read-only; mutating tools (`write`, `write_file`, `edit`, `delete`) require
+  `confirmed: true`.
+- **Optional Auth Boundary:** When `CODING_AGENT_AUTH_TOKEN` is configured on
+  the Worker, `/agents/*` requests require a matching `Authorization: Bearer`,
+  `X-Coding-Agent-Token` header, or `HttpOnly` cookie obtained via
+  `POST /api/auth`.

@@ -5,7 +5,12 @@ import type {
 } from "agents/harness/opencode";
 import { useAgent } from "agents/react";
 import { useCallback, useState } from "react";
-import type { ClientMessage, ServerMessage } from "./protocol";
+import type {
+  ClientMessage,
+  ModelRouterState,
+  ServerMessage
+} from "./protocol";
+import type { ModelRouterPatch } from "./model-router";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
@@ -65,6 +70,7 @@ type State = {
   readonly busy: boolean;
   readonly pending: readonly OpenCodePendingOperation[];
   readonly sessions: readonly OpenCodeSessionInfo[];
+  readonly modelRouter: ModelRouterState | undefined;
   /** Live deltas by assistant message id, until a snapshot catches up. */
   readonly live: Readonly<Record<string, LiveText>>;
   readonly error: string | undefined;
@@ -76,6 +82,7 @@ const INITIAL_STATE: State = {
   busy: false,
   pending: [],
   sessions: [],
+  modelRouter: undefined,
   live: {},
   error: undefined
 };
@@ -141,6 +148,16 @@ export function useOpenCodeSession(
       switch (message.type) {
         case "sessions":
           setState((current) => ({ ...current, sessions: message.sessions }));
+          return;
+        case "model_router":
+          setState((current) => ({
+            ...current,
+            modelRouter: {
+              config: message.config,
+              activeSelection: message.activeSelection,
+              activeModel: message.activeModel
+            }
+          }));
           return;
         case "snapshot":
           if (message.session !== session) return;
@@ -219,6 +236,18 @@ export function useOpenCodeSession(
     [send]
   );
 
+  const setModelPolicy = useCallback(
+    (patch: ModelRouterPatch) => {
+      setState((current) => ({ ...current, error: undefined }));
+      send({
+        type: "set_model_policy",
+        id: crypto.randomUUID(),
+        ...patch
+      });
+    },
+    [send]
+  );
+
   /**
    * Create a session; resolves with its id once the server answers, and
    * rejects if the socket closes first or no answer comes in 30 seconds.
@@ -271,5 +300,5 @@ export function useOpenCodeSession(
     }));
   }, []);
 
-  return { ...state, submit, abort, create, fail };
+  return { ...state, submit, abort, create, setModelPolicy, fail };
 }

@@ -7,8 +7,36 @@
       "enabled": true,
       "oauth": false,
       "headers": {
-        "Authorization": "Bearer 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"
+        "Authorization": "Bearer {env:GITHUB_TOKEN}"
       }
+    }
+  },
+  "permission": {
+    "bash": {
+      "*": "deny",
+      "ls": "allow",
+      "ls *": "allow",
+      "cat *": "allow",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git branch*": "allow",
+      "git *": "ask",
+      "gh *": "ask",
+      "npm *": "ask",
+      "wrangler *": "ask",
+      "rm *": "deny",
+      "*rm -rf*": "deny",
+      "sudo *": "deny",
+      "chmod *": "deny",
+      "chown *": "deny",
+      "dd *": "deny",
+      "mkfs*": "deny",
+      "* /etc/*": "deny",
+      "* /usr/*": "deny",
+      "* /var/*": "deny",
+      "* /bin/*": "deny",
+      "* /sbin/*": "deny"
     }
   }
 }

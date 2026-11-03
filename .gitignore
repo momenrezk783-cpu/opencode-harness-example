@@ -1,0 +1,7 @@
+
+# Local dependencies and build artifacts
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*

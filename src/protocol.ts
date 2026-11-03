@@ -6,6 +6,11 @@ import type {
   OpenCodeSessionInfo,
   OpenCodeWhenBusy
 } from "agents/harness/opencode";
+import type {
+  ModelRouterConfig,
+  ModelSelection,
+  ModelSelectionPolicy
+} from "./model-router";
 
 /**
  * This app's WebSocket protocol, served by `sockets.ts`. The harness knows
@@ -23,7 +28,14 @@ export type ClientMessage =
     }
   | { readonly type: "abort"; readonly id?: string }
   | { readonly type: "create"; readonly id?: string }
-  | { readonly type: "resync"; readonly id?: string };
+  | { readonly type: "resync"; readonly id?: string }
+  | {
+      readonly type: "set_model_policy";
+      readonly id?: string;
+      readonly policy?: ModelSelectionPolicy;
+      readonly selected?: ModelSelection;
+      readonly paidModelsApproved?: boolean;
+    };
 
 /** One session's state: what a client renders. */
 export type SessionSnapshot = {
@@ -34,6 +46,12 @@ export type SessionSnapshot = {
   readonly pending: readonly OpenCodePendingOperation[];
 };
 
+export type ModelRouterState = {
+  readonly config: ModelRouterConfig;
+  readonly activeSelection: ModelSelection;
+  readonly activeModel: { readonly providerID: string; readonly id: string };
+};
+
 /** Server → client. */
 export type ServerMessage =
   | { readonly type: "hello"; readonly session: OpenCodeSessionId }
@@ -41,6 +59,7 @@ export type ServerMessage =
       readonly type: "sessions";
       readonly sessions: readonly OpenCodeSessionInfo[];
     }
+  | ({ readonly type: "model_router" } & ModelRouterState)
   /** Replaces the client's state for the session. */
   | ({ readonly type: "snapshot" } & SessionSnapshot)
   /** The session's events from `session.events()`, live deltas included. */

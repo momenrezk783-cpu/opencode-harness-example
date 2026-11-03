@@ -7,7 +7,18 @@ import {
   type OpenCodeSessionEvent,
   type OpenCodeSessionId
 } from "agents/harness/opencode";
-import type { ClientMessage, ServerMessage, SessionSnapshot } from "./protocol";
+import type {
+  ClientMessage,
+  ModelRouterState,
+  ServerMessage,
+  SessionSnapshot
+} from "./protocol";
+import type { ModelRouterPatch } from "./model-router";
+
+export interface SessionModelRouterBridge {
+  getState(): Promise<ModelRouterState>;
+  updateState(patch: ModelRouterPatch): Promise<ModelRouterState>;
+}
 
 const SESSION_TAG_PREFIX = "opencode-session:";
 const SESSION_QUERY = "session";
@@ -89,6 +100,7 @@ function parse(raw: WebSocketMessage): ClientMessage | undefined {
 export class OpenCodeSessionSockets {
   readonly #harness: OpenCodeHarness;
   readonly #getWebSockets: (tag?: string) => WebSocket[];
+  readonly #modelRouter?: SessionModelRouterBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -99,10 +111,12 @@ export class OpenCodeSessionSockets {
 
   constructor(
     harness: OpenCodeHarness,
-    getWebSockets: (tag?: string) => WebSocket[]
+    getWebSockets: (tag?: string) => WebSocket[],
+    modelRouter?: SessionModelRouterBridge
   ) {
     this.#harness = harness;
     this.#getWebSockets = getWebSockets;
+    this.#modelRouter = modelRouter;
   }
 
   options(): WebSocketsOptions {
@@ -152,6 +166,11 @@ export class OpenCodeSessionSockets {
     }
     send(connection, { type: "hello", session });
     send(connection, { type: "sessions", sessions });
+    if (this.#modelRouter) {
+      const routerState = await this.#modelRouter.getState();
+      await this.#harness.session(session).setModel(routerState.activeModel);
+      send(connection, { type: "model_router", ...routerState });
+    }
     const snapshot = await this.#snapshot(session);
     send(connection, { type: "snapshot", ...snapshot });
     if (snapshot.busy) this.#watch(session);
@@ -231,11 +250,32 @@ export class OpenCodeSessionSockets {
         return { session: created.id };
       }
       case "resync":
+        if (this.#modelRouter) {
+          send(connection, {
+            type: "model_router",
+            ...(await this.#modelRouter.getState())
+          });
+        }
         send(connection, {
           type: "snapshot",
           ...(await this.#snapshot(session))
         });
         return null;
+      case "set_model_policy": {
+        if (!this.#modelRouter) {
+          throw new Error("Model router is not configured");
+        }
+        const nextState = await this.#modelRouter.updateState({
+          policy: message.policy,
+          selected: message.selected,
+          paidModelsApproved: message.paidModelsApproved
+        });
+        await handle.setModel(nextState.activeModel);
+        for (const socket of this.#getWebSockets()) {
+          send(socket, { type: "model_router", ...nextState });
+        }
+        return nextState;
+      }
       default:
         throw new Error(
           `Unknown message type ${JSON.stringify((message as { type: unknown }).type)}`
