@@ -14,6 +14,7 @@ import {
   type ModelRouterPatch
 } from "./model-router";
 import { createOperationalToolsPlugin } from "./github-tools";
+import { MizanDevSandbox, createLinuxSandboxPlugin } from "./mizan-linux-sandbox";
 import { WebSockets } from "agents/websockets";
 import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
@@ -64,7 +65,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
         plugins: [
           ...this.modelRouter.plugins,
           workspacePlugin(this.workspace),
-          createOperationalToolsPlugin(this.workspace, this.env)
+          createOperationalToolsPlugin(this.workspace, this.env),
+          createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX)
         ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
@@ -186,6 +188,31 @@ export default {
         }
       }
 
+      if (url.pathname === "/sandbox/run" && request.method === "POST") {
+        // Fail closed: exposing arbitrary shell execution without a configured
+        // token would make the public Worker an unauthenticated command endpoint.
+        if (!requiredToken || !isAuthorizedRequest(request, requiredToken)) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        const body = (await request.json().catch(() => ({}))) as {
+          command?: string;
+          files?: { path: string; content: string }[];
+        };
+        if (typeof body.command !== "string" || !body.command.trim()) {
+          return Response.json({ error: "Missing command" }, { status: 400 });
+        }
+        if (body.files !== undefined && !Array.isArray(body.files)) {
+          return Response.json({ error: "Invalid files" }, { status: 400 });
+        }
+
+        const stub = env.MIZAN_DEV_SANDBOX.get(
+          env.MIZAN_DEV_SANDBOX.idFromName("default")
+        );
+        const result = await stub.runCommand(body.command, body.files ?? []);
+        return Response.json(result);
+      }
+
       return (
         (await routeAgentRequest(request, env, { cors: true })) ??
         new Response("Not found", { status: 404 })
@@ -199,3 +226,5 @@ export default {
     }
   }
 } satisfies ExportedHandler<Env>;
+
+export { MizanDevSandbox };
