@@ -46,7 +46,7 @@ export class MizanDevSandbox extends DurableObject<Env> {
     if (!this.#container.running) {
       this.#container.start({
         image: this.#container.images.workspace,
-        instance: "basic",
+        instance: "lite",
         enableInternet: false
       });
     }
