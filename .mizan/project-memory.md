@@ -53,3 +53,11 @@
 - Added Durable Object storage persistence (`mizan:model-router-config`) in `src/model-router.ts` and wired live `model_router` state + `set_model_policy` updates through `src/protocol.ts`, `src/sockets.ts`, `src/server.ts`, `src/use-opencode-session.ts`, and `src/client.tsx`.
 - Added optional `CODING_AGENT_AUTH_TOKEN` boundary in `src/server.ts` (`Authorization: Bearer`, `X-Coding-Agent-Token`, or `HttpOnly` cookie via `POST /api/auth`).
 - Validation: `npm run typecheck`, `npm run build`, and `git diff --check` all passed.
+
+## GitHub Actions Auto-Deploy (2026-11-03)
+
+- Added `.github/workflows/deploy.yml`: on push to `main` or `feat/mizan-model-router` (and manual dispatch), it installs with `npm ci --legacy-peer-deps --no-audit --no-fund`, runs `npm run typecheck`, then `npm run deploy`.
+- Deploy credentials live in GitHub repository secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts:Edit) and `CLOUDFLARE_ACCOUNT_ID`; the workflow fails early with a clear message when either is missing.
+- Runtime Worker secrets remain separate and persist across deploys: `GITHUB_TOKEN`, optional `GITHUB_ALLOWED_REPOS`, `CLOUDFLARE_API_TOKEN` (read-only for inspection), `CLOUDFLARE_ACCOUNT_ID`, and optional `CODING_AGENT_AUTH_TOKEN`.
+- README local-run instructions now use npm (`npm install --legacy-peer-deps`, `npm run start`) to match `package-lock.json`.
+- Status: workflow file and docs are committed locally only. No push, workflow run, or deployment has occurred because this environment has no GitHub or Wrangler credentials and the remote is private.

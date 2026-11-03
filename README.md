@@ -67,8 +67,8 @@ This example is the only documentation for them for now.
 ## Run locally
 
 ```sh
-pnpm install
-pnpm run start
+npm install --legacy-peer-deps
+npm run start
 ```
 
 The example uses the remote Workers AI binding, which may incur Workers AI
@@ -81,6 +81,31 @@ chats and another's: anyone who has it can read and use them. A real app
 routes to an object the user is authorized for, and puts quotas on prompts:
 this example only caps a prompt at 100,000 characters. OpenCode adds
 about 3.7 MB (gzip) to the Worker, so deploying needs the Workers Paid plan.
+
+## Deploy
+
+Pushing to `main` or `feat/mizan-model-router`, or running the **Deploy to
+Cloudflare** workflow manually, builds and deploys the Worker through
+`.github/workflows/deploy.yml`.
+
+Add these repository secrets under **Settings → Secrets and variables →
+Actions**:
+
+- `CLOUDFLARE_API_TOKEN`: API token with **Workers Scripts:Edit** and access
+  to the account.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account id.
+
+Runtime secrets are separate from the deploy credentials and persist across
+deployments. Set them once in Cloudflare, for example with
+`npx wrangler secret put GITHUB_TOKEN`:
+
+- `GITHUB_TOKEN` and optional `GITHUB_ALLOWED_REPOS` for the GitHub tools.
+- `CLOUDFLARE_API_TOKEN` (a read-only token) and `CLOUDFLARE_ACCOUNT_ID` for
+  the Worker analysis tools.
+- optional `CODING_AGENT_AUTH_TOKEN` for the `/agents/*` auth boundary.
+
+For a local deploy, run `npm install --legacy-peer-deps` once, then
+`npx wrangler login` and `npm run deploy`.
 
 ## What to try
 
