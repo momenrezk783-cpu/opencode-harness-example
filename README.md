@@ -16,8 +16,8 @@ This example is the only documentation for them for now.
   ```ts
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
-      OpenCodeWorkerd.create({ storage, plugins: [this.ai.plugin] }),
-    defaults: { model: this.ai("@cf/moonshotai/kimi-k2.7-code") }
+      OpenCodeWorkerd.create({ storage, plugins: [...this.modelRouter.plugins] }),
+    defaults: { model: this.modelRouter.defaultModel }
   });
   ```
 
@@ -119,3 +119,27 @@ model sometimes starts over or wraps up early.
 `vite.config.ts` stubs one file inside `effect`, which OpenCode is built on:
 the Scalar API reference UI, which Vite's import analysis can't parse and
 OpenCode never serves here. Wrangler builds the Worker without the stub.
+
+## Model routing
+
+`src/model-router.ts` separates model policy and provider metadata from the
+OpenCode session/socket layer. Provider adapters expose a stable provider ID,
+an OpenCode plugin, and a model resolver; `createModelRouter` accepts an
+adapter list so additional providers can be plugged in without changing the
+session lifecycle. Provider configuration records a base URL, auth type
+(`bearer`, `api-key`, or `none`), model IDs, billing classification, and
+optional model priority. Credentials are deliberately not stored in this
+configuration.
+
+The initial adapter is Cloudflare Workers AI. The default is
+`@cf/zai-org/glm-4.7-flash`, which supports function calling and is eligible
+for Workers Free (subject to the daily Neurons allocation and usage limits);
+`@cf/moonshotai/kimi-k2.7-code` requires Workers Paid or prepaid AI Gateway
+credits, is marked paid, and is not selected without paid-model approval. `manual`, `free-first`, and
+`best-available-free` selection policies are represented in the router.
+GPT OSS is intentionally not registered until its exact model ID and paid
+approval policy are confirmed.
+
+This phase establishes the provider-adapter and routing core; an interactive
+provider settings UI and persistence of provider configuration are not yet
+implemented.

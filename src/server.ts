@@ -7,17 +7,15 @@ import { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import { routeAgentRequest } from "agents";
 import { OpenCodeHarness } from "agents/harness/opencode";
 import { Lifecycle } from "agents/lifecycle";
-import { createAI } from "agents/models/opencode";
+import { createModelRouter } from "./model-router";
 import { WebSockets } from "agents/websockets";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
 
-export const MODEL_ID = "@cf/moonshotai/kimi-k2.7-code";
-
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
-  // Workers AI over the AI binding, as an OpenCode provider plugin.
-  readonly ai = createAI({ binding: this.env.AI });
+  // Model routing keeps provider registration separate from session lifecycle.
+  readonly modelRouter = createModelRouter(this.env.AI);
   // Files in the object's own storage. `exec` runs JavaScript in a Worker
   // Loader isolate with no network of its own. `git` turns on
   // `workspace.git`, which `ws:git` uses to clone over HTTPS from the host.
@@ -56,12 +54,12 @@ export class OpenCodeAgent extends DurableObject<Env> {
               entry.cause
             )
         },
-        plugins: [this.ai.plugin, workspacePlugin(this.workspace)]
+        plugins: [...this.modelRouter.plugins, workspacePlugin(this.workspace)]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
     // into its reasoning.
     defaults: {
-      model: this.ai(MODEL_ID, { reasoningEffort: "low" }),
+      model: this.modelRouter.defaultModel,
       agent: "build"
     }
   });

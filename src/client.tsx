@@ -15,13 +15,13 @@ import {
   GearIcon,
   GitBranchIcon,
   InfoIcon,
-  ListIcon,
-  MoonIcon,
-  PaperPlaneRightIcon,
-  PlusIcon,
-  StopIcon,
-  SunIcon,
-  XCircleIcon
+  ListBullets as ListIcon,
+  Moon as MoonIcon,
+  PaperPlaneRight as PaperPlaneRightIcon,
+  Plus as PlusIcon,
+  Stop as StopIcon,
+  Sun as SunIcon,
+  XCircle as XCircleIcon
 } from "@phosphor-icons/react";
 import { code } from "@streamdown/code";
 import type { OpenCodeMessage } from "agents/harness/opencode";
@@ -39,7 +39,7 @@ import "./styles.css";
 const OBJECT_KEY = "opencode-harness-object";
 const SESSION_KEY = "opencode-harness-session";
 const ROOT_SESSION = "ses_root";
-const MODEL = "@cf/moonshotai/kimi-k2.7-code";
+const MODEL = "@cf/zai-org/glm-4.7-flash";
 
 const SUGGESTIONS = [
   {

@@ -7,7 +7,7 @@
       "enabled": true,
       "oauth": false,
       "headers": {
-        "Authorization": "Bearer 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"
+        "Authorization": "Bearer ${GITHUB_TOKEN}"
       }
     }
   }
