@@ -1,25 +1,57 @@
 # FOLLOW_UP
 
-Implemented the Model Router foundation on branch `feat/mizan-model-router`: added provider adapter contracts and routing policies, registered Workers AI, switched the default to free-plan-eligible `@cf/zai-org/glm-4.7-flash`, guarded paid Kimi K2.7 Code, and documented decisions in `.mizan/project-memory.md` and `README.md`; `git diff --check` passed. Dependency installation failed internally and the incomplete `node_modules` tree prevented typecheck/build; no PR, merge, or deployment was made, and a separate hard-coded GitHub credential was noticed in tracked `.opencode.jsonc` but left untouched.
-Next: revoke/rotate that exposed GitHub credential, restore a clean dependency install and verify typecheck/build, then implement persisted provider settings/UI or another provider adapter only after its API and credential flow are confirmed; GPT OSS remains disabled until its exact model ID and paid approval are confirmed.
+Added a safe, opt-in add-on bundle for the agent without altering the existing runtime or tool contracts.
 
-Reconnect on `feat/mizan-model-router`: confirmed the branch is still aligned with `origin/feat/mizan-model-router`, reviewed the staged Model Router changes and the unstaged Phosphor import aliases, and verified the `.opencode.jsonc` working-tree diff replaces the previously hard-coded credential with `${GITHUB_TOKEN}`. Restored a clean `node_modules` tree via `npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund` (fixing a truncated `csstype/index.d.ts`), added `@babel/core` (`^8.1.0`) to `devDependencies` required by `@rolldown/plugin-babel` (`agents/vite`), and verified `npm run typecheck` (`tsc --noEmit`), `npm run build` (`vite build`), and `git diff --check` all pass.
+Completed:
+1. Added a focused skill bundle under `.opencode/skills/`:
+   - `repo-inspect`
+   - `safe-patch`
+   - `secure-agent-gate`
+   - `worker-diff-guard`
+2. Added a staged Linux sandbox add-on under `mizan-linux-sandbox/`:
+   - `Dockerfile`
+   - `src/linux-sandbox-safety.js`
+   - `src/linux-sandbox-safety.d.ts`
+   - `src/linux-sandbox.ts`
+   - `test/linux-sandbox-safety.test.js`
+   - `README.md`
+3. Kept the existing app files untouched, including:
+   - `src/server.ts`
+   - `src/workspace.ts`
+   - `src/github-tools.ts`
+   - `wrangler.jsonc`
+   - `package.json`
+   - current OpenCode tool APIs and behavior
+4. Preserved the original sandbox API pattern from the Opencodemine implementation, including the `MizanDevSandbox.runCommand(commandValue, incomingFilesValue)` contract and the exported safety helpers.
 
-Completed remaining Mizan Coding checklist stages on `feat/mizan-model-router`:
-1. Hardened `.opencode.jsonc` to use `{env:GITHUB_TOKEN}` and enforced `permission.bash` command allowlist (`ls`, `cat`, `git`, `gh`, `npm`, `wrangler`), confirmation (`ask`), and destructive command `deny` rules.
-2. Implemented `src/github-tools.ts` (`github_read`, `github_write`, `github_create_branch`, `github_create_pr`, `github_list_files`, `github_get_diff`, allowlisted/confirmation-gated `run_shell_command`, `wrangler_deploy`, `trigger_github_action`, `wrangler_secret_put`) and added `read_file`/`write_file` aliases in `src/workspace.ts`.
-3. Persisted `ModelRouterConfig` in Durable Object storage (`mizan:model-router-config`) and wired interactive Model Router policy/model/paid-approval controls across `src/protocol.ts`, `src/sockets.ts`, `src/server.ts`, `src/use-opencode-session.ts`, and `src/client.tsx`.
-4. Added optional `CODING_AGENT_AUTH_TOKEN` server authentication boundary (`Bearer`, `X-Coding-Agent-Token`, or `POST /api/auth` `HttpOnly` cookie) in `src/server.ts` and `wrangler.jsonc`.
-5. Verified `npm run typecheck`, `npm run build`, and `git diff --check` all pass cleanly.
-6. Added account-wide read-only Cloudflare Worker inspection and analysis tools (`cloudflare_list_workers`, `cloudflare_inspect_worker` with secret redaction, and `cloudflare_analyze_worker`) and enforced the Safe Frame confirmation gate (`confirmed: true`) across all mutating GitHub, workspace (`write`, `write_file`, `edit`, `delete`), shell, and deployment tools.
+Important status:
+- This is intentionally not active in the app yet.
+- There is no automatic wiring into the current Durable Object runtime, Wrangler config, or tool registry.
+- The sandbox remains an isolated opt-in layer until the project decides on the exact auth boundary and deployment config.
 
-Added GitHub Actions auto-deploy (2026-11-03): `.github/workflows/deploy.yml` runs on pushes to `main` and `feat/mizan-model-router` (plus manual dispatch), installs with `npm ci --legacy-peer-deps`, typechecks, and runs `npm run deploy` using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. README now documents the repository secrets and the separate runtime Worker secrets. No push or workflow run has happened yet: the local environment has no GitHub or Wrangler credentials, and the remote repository is private. Next: authenticate GitHub, add the two repository secrets, push the branch, and confirm the workflow run.
+Why this stage exists:
+- It gives the agent a safer and more capable tool bundle without breaking the current working setup.
+- It keeps the incoming OpenCode/Mizan logic separate from the existing harness code until we explicitly decide to integrate it.
 
-Phase 1 wiring was inspected on `feat/phase-1-linux-sandbox-wiring` but blocked before code edits: the staged sandbox's `runCommand(commandValue, incomingFilesValue)` API does not match the supplied object/argv route contract, and the Worker lacks the `@cloudflare/sandbox` dependency and a module barrel at `./mizan-linux-sandbox`; the plugin integration also needs a compatible tool adapter. No PR, deployment, or runtime tests were performed; resolve these contract/dependency gaps before wiring.
+Next continuation tasks for the AI assistant:
+1. Decide the actual access model for the Linux sandbox in this repo.
+   - Do not copy the hard-coded Mizan owner email from Opencodemine.
+   - Add a verified user/owner check suitable for this app.
+2. Wire the sandbox as an additional plugin/tool instead of replacing the existing tools.
+   - Keep existing `workspacePlugin` and `createOperationalToolsPlugin` behavior intact.
+   - Add a new optional tool such as `linux_exec` only after explicit authorization.
+3. Update the runtime configuration:
+   - add the required dependency for `@cloudflare/sandbox` if needed
+   - ensure lockfile consistency
+   - update `wrangler.jsonc` with the container binding and Durable Object migration if the target runtime supports it
+4. Update `env.d.ts` / `Env` types if the sandbox class is registered in the Worker.
+5. Validate with:
+   - `npm install` / `npm ci`
+   - `npm run typecheck`
+   - relevant tests for the sandbox safety logic
+   - a deployment dry-run check if the environment supports it
+
+Do not remove or rename existing tools during the integration. The design goal is additive integration only.
 
 
-Phase 1 wiring implementation was added on `feat/phase-1-linux-sandbox-wiring`: installed the `@cloudflare/sandbox` manifest entry, aligned the Docker shim to 1.0.3, configured the durable-object container and v2 migration, added the authenticated `/sandbox/run` route, exported the class, registered `linux_exec`, and switched the container instance to `lite`. GitHub read-back confirms the source/config edits, but `package-lock.json` is still unchanged and `npm install`, type generation, typecheck, build, Wrangler dev, and curl tests could not be run because the connected Shellway device is offline and GitHub file operations do not provide a shell; the sandbox route fails closed when its token is unset. No PR, merge, or deployment was made; next run `npm install`, `npm run types`, `npm run typecheck`, `npm run build`, then verify the two sandbox commands locally before considering Phase 1 complete.
-
-Completed Linux sandbox integration hardening on branch `feat/mizan-linux-sandbox-ci-hardening` and PR #5: gated the tool behind the configured Worker auth token, required `confirmed: true`, isolated per-agent sandboxes, aligned Node 22 and sandbox shim 1.0.3, and added GitHub CI with lockfile reconciliation.
-GitHub Actions run 41755333944 passed dependency installation, all 4 sandbox safety tests, Wrangler type generation, TypeScript typecheck, Vite build, and Wrangler dry-run; CI generated and committed the updated `package-lock.json` and `env.d.ts` (commit `543d8aa`).
-No merge or production deployment was performed; before enabling the direct route broadly or deploying, establish sandbox-ID ownership and the appropriate Cloudflare Access policy, then review the deployment configuration and runtime secrets.
+Fixed the Cloudflare Worker dependency-install failure on `main` by adding a repository `.npmrc` with `legacy-peer-deps=true`, aligning Cloudflare's `npm ci` behavior with the lockfile strategy already used by GitHub Actions. The push triggered the existing Cloudflare deployment workflow; verify its result before treating the Worker update as deployed.
