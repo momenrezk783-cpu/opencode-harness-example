@@ -66,7 +66,9 @@ export class OpenCodeAgent extends DurableObject<Env> {
           ...this.modelRouter.plugins,
           workspacePlugin(this.workspace),
           createOperationalToolsPlugin(this.workspace, this.env),
-          createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX)
+          ...(this.env.CODING_AGENT_AUTH_TOKEN?.trim()
+            ? [createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString())]
+            : [])
         ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
@@ -197,8 +199,19 @@ export default {
 
         const body = (await request.json().catch(() => ({}))) as {
           command?: string;
+          sandboxId?: string;
+          confirmed?: boolean;
           files?: { path: string; content: string }[];
         };
+        if (body.confirmed !== true) {
+          return Response.json({ error: "Safe Frame confirmation required" }, { status: 403 });
+        }
+        if (
+          typeof body.sandboxId !== "string" ||
+          !/^[A-Za-z0-9._:-]{1,128}$/.test(body.sandboxId)
+        ) {
+          return Response.json({ error: "Invalid sandboxId" }, { status: 400 });
+        }
         if (typeof body.command !== "string" || !body.command.trim()) {
           return Response.json({ error: "Missing command" }, { status: 400 });
         }
@@ -207,7 +220,7 @@ export default {
         }
 
         const stub = env.MIZAN_DEV_SANDBOX.get(
-          env.MIZAN_DEV_SANDBOX.idFromName("default")
+          env.MIZAN_DEV_SANDBOX.idFromName("route:" + body.sandboxId)
         );
         const result = await stub.runCommand(body.command, body.files ?? []);
         return Response.json(result);
