@@ -1,0 +1,68 @@
+name: Linux sandbox CI
+
+on:
+  push:
+    branches:
+      - feat/mizan-linux-sandbox-ci-hardening
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-sandbox-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Reconcile package lock
+        run: npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+
+      - name: Linux sandbox safety tests
+        run: node --test mizan-linux-sandbox/test/linux-sandbox-safety.test.js
+
+      - name: Generate Wrangler types
+        run: npm run types
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Linux sandbox container image
+        run: docker build -f mizan-linux-sandbox/Dockerfile -t mizan-linux-sandbox-ci mizan-linux-sandbox
+
+      - name: Build Worker
+        run: npm run build
+
+      - name: Validate Wrangler configuration
+        run: npx wrangler deploy --dry-run
+
+      - name: Commit generated lockfile and types
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: |
+          if ! git diff --quiet -- package-lock.json env.d.ts; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json env.d.ts
+            git commit -m "chore: sync lockfile and generated Wrangler types"
+            git push origin HEAD:${{ github.head_ref || github.ref_name }}
+          fi

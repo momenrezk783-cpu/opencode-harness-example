@@ -125,7 +125,9 @@ tools are removed. `workspace.ts` adds its own through an OpenCode plugin.
 By default OpenCode wraps plugin tools in its `execute` code-mode tool;
 `options: { codemode: false }` offers each one to the model by name.
 
-There's no shell: `exec` runs JavaScript modules only, with no npm.
+The default Workspace `exec` runs JavaScript modules only. A separate
+`linux_exec` tool is available through the isolated Mizan Linux container
+when the Worker auth token is configured.
 
 The OpenCode CLI can't attach to a session here yet. OpenCode doesn't
 expose its in-process HTTP handler
@@ -199,3 +201,25 @@ mutation strictly requires explicit user permission (`confirmed: true`).
   the Worker, `/agents/*` requests require a matching `Authorization: Bearer`,
   `X-Coding-Agent-Token` header, or `HttpOnly` cookie obtained via
   `POST /api/auth`.
+
+## Mizan Linux sandbox
+
+The optional Linux container is wired through `MIZAN_DEV_SANDBOX` and
+`mizan-linux-sandbox/`. The image uses Node 22 and the Cloudflare sandbox
+shim version matching the `@cloudflare/sandbox` package. Container networking
+is disabled, commands have a 20-second timeout, and workspace sync excludes
+common credential files and dependency/cache directories.
+
+The `linux_exec` tool is registered only when the Worker has
+`CODING_AGENT_AUTH_TOKEN` configured and requires `confirmed: true` for
+every command. Each OpenCodeAgent Durable Object receives its own sandbox.
+The direct `POST /sandbox/run` route also requires authentication,
+`confirmed: true`, and a caller-supplied `sandboxId`; this bearer token is
+not a verified identity system and does not replace Cloudflare Access. Do not
+expose the direct route without an ownership check tying sandbox IDs to users.
+
+The `Linux sandbox CI` workflow runs on this feature branch and pull requests:
+it reconciles `package-lock.json`, performs `npm ci`, runs the sandbox safety
+tests, generates Wrangler types, typechecks, builds, and runs a Wrangler
+dry-run. It does not deploy. The separate Deploy to Cloudflare workflow
+remains restricted to its configured deployment branches and manual runs.
