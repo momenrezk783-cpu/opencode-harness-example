@@ -52,3 +52,6 @@ Next continuation tasks for the AI assistant:
    - a deployment dry-run check if the environment supports it
 
 Do not remove or rename existing tools during the integration. The design goal is additive integration only.
+
+
+Fixed the Cloudflare Worker dependency-install failure on `main` by adding a repository `.npmrc` with `legacy-peer-deps=true`, aligning Cloudflare's `npm ci` behavior with the lockfile strategy already used by GitHub Actions. The push triggered the existing Cloudflare deployment workflow; verify its result before treating the Worker update as deployed.
