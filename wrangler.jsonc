@@ -4,7 +4,7 @@
   "main": "src/server.ts",
   "compatibility_date": "2026-11-03",
   "compatibility_flags": ["nodejs_compat"],
-  "previews": {}
+  "previews": {},
   "ai": { "binding": "AI", "remote": true },
   "worker_loaders": [{ "binding": "LOADER" }],
   "assets": {
