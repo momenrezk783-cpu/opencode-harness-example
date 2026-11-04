@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - feat/mizan-linux-sandbox-ci-hardening
+      - docs/sandbox-release-readiness-2026-11-04
+      - ci/agent-session-websocket-check
   pull_request:
     branches:
       - main
