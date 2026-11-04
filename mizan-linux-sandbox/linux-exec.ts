@@ -15,7 +15,7 @@ type WorkspaceFile = {
 export function createLinuxSandboxPlugin(
   namespace: SandboxNamespace,
   agentId: string
-): Plugin {
+): Plugin.Plugin {
   return {
     id: "mizan.linux-sandbox",
     async setup(ctx) {
