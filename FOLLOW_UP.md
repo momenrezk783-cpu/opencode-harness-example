@@ -55,3 +55,6 @@ Do not remove or rename existing tools during the integration. The design goal i
 
 
 Fixed the Cloudflare Worker dependency-install failure on `main` by adding a repository `.npmrc` with `legacy-peer-deps=true`, aligning Cloudflare's `npm ci` behavior with the lockfile strategy already used by GitHub Actions. The push triggered the existing Cloudflare deployment workflow; verify its result before treating the Worker update as deployed.
+
+
+Release-readiness review (2026-11-04) was recorded on branch `docs/sandbox-release-readiness-2026-11-04`: the supplied 53-entry ZIP passed integrity checks, and its key manifest, lockfile, runtime, Wrangler, sandbox, and workflow files match `main`; `package.json` and the lockfile agree, including `@cloudflare/sandbox@1.0.3`. GitHub Linux sandbox CI and the subsequent Cloudflare deployment from `main` both succeeded at commit `dbd97b23841567adbd00a028358afaf5771fd983`; the Shellway device was offline, so the separate local worktree could not be re-read. `CODING_AGENT_AUTH_TOKEN` is a shared bearer-secret gate rather than verified per-user identity or sandbox ownership, so retain a trusted single-user boundary or add identity-bound authorization before multi-user exposure; no PR was opened and no merge was made.
