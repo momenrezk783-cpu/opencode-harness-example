@@ -14,7 +14,7 @@ import {
   type ModelRouterPatch
 } from "./model-router";
 import { createOperationalToolsPlugin } from "./github-tools";
-import { MizanDevSandbox, createLinuxSandboxPlugin } from "./mizan-linux-sandbox";
+import { MizanDevSandbox, createLinuxSandboxPlugin } from "../mizan-linux-sandbox/index.js";
 import { WebSockets } from "agents/websockets";
 import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
