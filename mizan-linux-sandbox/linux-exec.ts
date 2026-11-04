@@ -9,11 +9,12 @@ type WorkspaceFile = {
 };
 
 /**
- * Registers linux_exec as an OpenCode tool backed by the isolated Mizan
- * Durable Object container. The sandbox itself keeps network access disabled.
+ * Registers linux_exec for one OpenCodeAgent Durable Object only.
+ * Callers must keep this plugin disabled unless the Worker auth boundary is configured.
  */
 export function createLinuxSandboxPlugin(
-  namespace: SandboxNamespace
+  namespace: SandboxNamespace,
+  agentId: string
 ): Plugin {
   return {
     id: "mizan.linux-sandbox",
@@ -22,13 +23,17 @@ export function createLinuxSandboxPlugin(
         editor.add({
           name: "linux_exec",
           description:
-            "Execute a shell command in the isolated Mizan Linux container. The container has no network access. Workspace text files are synchronized in and out with secret files, dependency folders, and build caches excluded.",
+            "Execute a shell command in this agent's isolated Mizan Linux container. Network access is disabled. Requires confirmed: true for every command. Workspace text files are synchronized with secret files, dependency folders, and build caches excluded.",
           input: {
             type: "object",
             properties: {
               command: {
                 type: "string",
                 description: "Shell command to execute inside /workspace."
+              },
+              confirmed: {
+                type: "boolean",
+                description: "Must be true to authorize this command under Safe Frame."
               },
               files: {
                 type: "array",
@@ -45,7 +50,7 @@ export function createLinuxSandboxPlugin(
                 }
               }
             },
-            required: ["command"],
+            required: ["command", "confirmed"],
             additionalProperties: false
           },
           options: { codemode: false },
@@ -54,6 +59,9 @@ export function createLinuxSandboxPlugin(
               typeof input === "object" && input !== null
                 ? (input as Record<string, unknown>)
                 : {};
+            if (args.confirmed !== true) {
+              throw new Error("Safe Frame: linux_exec requires confirmed: true.");
+            }
             if (typeof args.command !== "string" || !args.command.trim()) {
               throw new Error("A non-empty command string is required.");
             }
@@ -61,7 +69,9 @@ export function createLinuxSandboxPlugin(
             if (!Array.isArray(files)) {
               throw new Error("files must be an array of workspace files.");
             }
-            const stub = namespace.get(namespace.idFromName("default"));
+            const stub = namespace.get(
+              namespace.idFromName("agent:" + agentId)
+            );
             const result = await stub.runCommand(
               args.command,
               files as WorkspaceFile[]
