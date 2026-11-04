@@ -1,0 +1,47 @@
+name: Phase 1 Linux Sandbox CI
+
+on:
+  push:
+    branches:
+      - ci/phase-1-linux-sandbox-validation
+  pull_request:
+    branches:
+      - feat/phase-1-linux-sandbox-wiring
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Generate lockfile from manifest
+        run: npm install --package-lock-only --legacy-peer-deps --no-audit --no-fund
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+
+      - name: Generate Cloudflare Worker types
+        run: npm run types
+
+      - name: Run sandbox safety tests
+        run: node --test mizan-linux-sandbox/test/linux-sandbox-safety.test.js
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Validate Wrangler deployment bundle (dry run only)
+        run: npx wrangler deploy --dry-run
