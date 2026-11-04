@@ -97,7 +97,8 @@ export class MizanDevSandbox extends DurableObject<Env> {
         }
         try {
           const stat = await this.#files.stat(path);
-          if (stat.size > MAX_SYNC_FILE_BYTES || totalBytes + stat.size > MAX_SYNC_TOTAL_BYTES) {
+          const size = Number(stat.size);
+          if (size > MAX_SYNC_FILE_BYTES || totalBytes + size > MAX_SYNC_TOTAL_BYTES) {
             skippedFiles++;
             continue;
           }
