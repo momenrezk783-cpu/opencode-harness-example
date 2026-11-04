@@ -48,7 +48,7 @@ jobs:
         run: npm run typecheck
 
       - name: Build Linux sandbox container image
-        run: docker build -f mizan-linux-sandbox/Dockerfile -t mizan-linux-sandbox-ci .
+        run: docker build -f mizan-linux-sandbox/Dockerfile -t mizan-linux-sandbox-ci mizan-linux-sandbox
 
       - name: Build Worker
         run: npm run build
