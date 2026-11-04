@@ -47,7 +47,10 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build
+      - name: Build Linux sandbox container image
+        run: docker build -f mizan-linux-sandbox/Dockerfile -t mizan-linux-sandbox-ci .
+
+      - name: Build Worker
         run: npm run build
 
       - name: Validate Wrangler configuration
