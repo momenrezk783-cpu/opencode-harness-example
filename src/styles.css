@@ -1,9 +1,34 @@
 @import "tailwindcss";
 @import "@cloudflare/kumo/styles/tailwind";
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&display=swap");
+
 /* Tailwind ignores node_modules by default, so source Kumo and Streamdown for class extraction. */
 @source "../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
 @source "../node_modules/streamdown/dist/*.js";
 @source "../node_modules/@streamdown/code/dist/*.js";
+
+:root {
+  /* Mizan Brand Identity Tokens */
+  --mizan-night: #07111A;
+  --mizan-navy: #082840;
+  --mizan-navy-surface: #0b1f32;
+  --mizan-navy-elevated: #102a42;
+  --mizan-gold: #C8A36A;
+  --mizan-gold-hover: #d8b67e;
+  --mizan-gold-subtle: rgba(200, 163, 106, 0.14);
+  --mizan-gold-border: rgba(200, 163, 106, 0.28);
+  --mizan-cream: #F7F4EC;
+  --mizan-muted: #C4BAA6;
+  --mizan-border: rgba(196, 186, 166, 0.14);
+
+  /* Typography */
+  --font-display: "Newsreader", Georgia, serif;
+  --font-sans: "DM Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Kumo Semantic Overrides */
+  --color-kumo-accent: var(--mizan-gold);
+}
 
 html,
 body,
@@ -11,24 +36,34 @@ body,
   min-width: 320px;
   min-height: 100%;
   margin: 0;
+  background-color: var(--mizan-night);
+  color: var(--mizan-cream);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
   min-height: 100vh;
+  background-image: 
+    radial-gradient(circle at 50% 0%, rgba(8, 40, 64, 0.65) 0%, transparent 65%),
+    radial-gradient(circle at 50% 45%, rgba(200, 163, 106, 0.05) 0%, transparent 50%);
+  background-attachment: fixed;
 }
 
-/* Streamdown theme bridge — maps shadcn-style tokens to Kumo semantics */
+/* Streamdown theme bridge — mapped to Mizan Identity Brand */
 .sd-theme {
-  --color-primary: light-dark(#e07315, #f6821f);
-  --color-primary-foreground: light-dark(#ffffff, #ffffff);
-  --color-foreground: light-dark(#111827, #e8eaed);
-  --color-background: light-dark(#ffffff, #08090d);
-  --color-muted: light-dark(#f0f2f5, #1c1f28);
-  --color-muted-foreground: light-dark(#6b7280, #9aa0ab);
-  --color-border: light-dark(#e2e5eb, #2c3040);
+  --color-primary: light-dark(#082840, #C8A36A);
+  --color-primary-foreground: light-dark(#F7F4EC, #07111A);
+  --color-foreground: light-dark(#07111A, #F7F4EC);
+  --color-background: light-dark(#F7F4EC, #07111A);
+  --color-muted: light-dark(#eae5d9, #0b1f32);
+  --color-muted-foreground: light-dark(#5a5346, #C4BAA6);
+  --color-border: light-dark(#d5cfc0, rgba(200, 163, 106, 0.22));
   overflow-wrap: break-word;
   word-break: break-word;
 }
+
 .sd-theme .rounded-xl:has(pre) {
   border: none;
   border-radius: 0;
@@ -36,28 +71,205 @@ body {
   margin: 0.5rem 0;
   background: none;
 }
+
 .sd-theme .rounded-xl:has(pre) > :not(:has(pre)):not(pre) {
   display: none !important;
 }
+
 .sd-theme pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8125rem;
-  line-height: 1.5;
-  background: var(--color-muted);
-  border-radius: 0.375rem;
-  padding: 0.75rem;
+  line-height: 1.6;
+  background: linear-gradient(180deg, rgba(8, 40, 64, 0.55) 0%, rgba(7, 17, 26, 0.85) 100%);
+  border: 1px solid var(--mizan-gold-border);
+  border-radius: 0.625rem;
+  padding: 0.875rem 1rem;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: break-word;
-  border: none;
-  margin: 0;
+  margin: 0.5rem 0;
+  box-shadow: inset 0 1px 0 rgba(247, 244, 236, 0.04);
 }
+
 .sd-theme pre code {
   all: unset;
   font: inherit;
-  /* `all: unset` also wipes Streamdown's line-number counter — restore it,
-     otherwise every line renders as "1" */
   counter-reset: line;
+}
+
+/* ==========================================================================
+   Kimi-Inspired Layout Architecture with Mizan Brand Identity
+   ========================================================================== */
+
+.mizan-kimi-shell {
+  display: flex;
+  min-height: 100vh;
+  width: 100%;
+  background-color: var(--mizan-night);
+  color: var(--mizan-cream);
+}
+
+/* Left Collapsible Sidebar (Kimi Style) */
+.mizan-sidebar {
+  width: 260px;
+  background: rgba(7, 17, 26, 0.92);
+  backdrop-filter: blur(16px);
+  border-right: 1px solid var(--mizan-border);
+  display: flex;
+  flex-direction: column;
+  padding: 0.875rem 0.75rem;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), width 0.25s ease;
+  z-index: 40;
+}
+
+.mizan-sidebar-new-chat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.625rem;
+  background: var(--mizan-gold-subtle);
+  border: 1px solid var(--mizan-gold-border);
+  color: var(--mizan-cream);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.mizan-sidebar-new-chat:hover {
+  background: rgba(200, 163, 106, 0.22);
+  border-color: var(--mizan-gold);
+}
+
+.mizan-sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  color: var(--mizan-muted);
+  font-size: 0.84375rem;
+  transition: background 0.15s ease, color 0.15s ease;
+  cursor: pointer;
+}
+
+.mizan-sidebar-nav-item:hover,
+.mizan-sidebar-nav-item[data-active="true"] {
+  background: rgba(8, 40, 64, 0.65);
+  color: var(--mizan-cream);
+}
+
+/* Center Hero & Wordmark (Kimi Style) */
+.mizan-hero-wordmark {
+  font-family: var(--font-display);
+  font-size: clamp(2.25rem, 5vw, 3.25rem);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--mizan-cream);
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-bottom: 1.75rem;
+  user-select: none;
+}
+
+.mizan-hero-wordmark .mizan-scale-accent {
+  color: var(--mizan-gold);
+  filter: drop-shadow(0 0 18px rgba(200, 163, 106, 0.25));
+}
+
+/* Central Prompt Composer Box (Kimi Style) */
+.mizan-prompt-box {
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  background: linear-gradient(180deg, rgba(11, 31, 50, 0.88) 0%, rgba(8, 24, 38, 0.94) 100%);
+  border: 1px solid var(--mizan-gold-border);
+  border-radius: 1.25rem;
+  padding: 0.875rem 1rem 0.75rem;
+  box-shadow: 
+    0 20px 45px -15px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(247, 244, 236, 0.03) inset;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mizan-prompt-box:focus-within {
+  border-color: var(--mizan-gold);
+  box-shadow: 
+    0 22px 50px -12px rgba(0, 0, 0, 0.75),
+    0 0 0 3px rgba(200, 163, 106, 0.14);
+}
+
+/* Send Button Circle */
+.mizan-send-btn {
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 9999px;
+  background: var(--mizan-gold);
+  color: var(--mizan-night);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.mizan-send-btn:hover:not(:disabled) {
+  background: var(--mizan-gold-hover);
+  transform: translateY(-1px);
+}
+
+.mizan-send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Quick-Action Capability Pills Underneath Composer (Kimi Style, Mizan Capabilities) */
+.mizan-capability-pills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+  max-width: 48rem;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mizan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.425rem 0.85rem;
+  border-radius: 9999px;
+  background: rgba(8, 40, 64, 0.48);
+  border: 1px solid var(--mizan-border);
+  color: var(--mizan-muted);
+  font-size: 0.78125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.mizan-pill:hover {
+  background: var(--mizan-gold-subtle);
+  border-color: var(--mizan-gold-border);
+  color: var(--mizan-cream);
+  transform: translateY(-1px);
+}
+
+.mizan-pill svg,
+.mizan-pill .mizan-pill-dot {
+  color: var(--mizan-gold);
 }
 
 @keyframes pulse {
@@ -75,6 +287,6 @@ body {
   height: 1rem;
   margin-left: 0.15rem;
   vertical-align: text-bottom;
-  background: var(--color-kumo-accent);
+  background: var(--mizan-gold);
   animation: pulse 0.8s step-start infinite;
 }
