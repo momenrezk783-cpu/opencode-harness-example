@@ -88,7 +88,40 @@ export class OpenCodeAgent extends DurableObject<Env> {
       getState: () => this.#getModelRouterState(),
       updateState: (patch) => this.#updateModelRouterState(patch)
     },
-    this.mcp
+    this.mcp,
+    {
+      list: async (path) => {
+        const entries = await this.workspace.fs.readdir(path);
+        return entries.map((entry) => ({
+          name: entry.name,
+          path: path === "/" ? `/${entry.name}` : `${path.replace(/\\/$/, "")}/${entry.name}`,
+          isDirectory: entry.isDirectory
+        }));
+      },
+      read: async (path) => {
+        const metadata = await this.workspace.fs.stat(path);
+        if (!metadata.isFile) throw new Error("Only files can be opened");
+        if (metadata.size > 256 * 1024) {
+          throw new Error("This file is larger than the 256 KiB preview limit. Ask Mizan to inspect it instead.");
+        }
+        const content = await this.workspace.fs.readFile(path, "utf8");
+        if (content.includes("\\0")) {
+          throw new Error("Binary files cannot be previewed as text. Attach the file to a chat message instead.");
+        }
+        return { content, size: metadata.size, modifiedAt: metadata.mtime };
+      },
+      upload: async (name, bytes) => {
+        const safeName = name
+          .normalize("NFKC")
+          .replace(/[^\\p{L}\\p{N}._-]+/gu, "-")
+          .replace(/^\\.+/, "")
+          .slice(0, 96) || "attachment";
+        await this.workspace.fs.mkdir("/workspace/uploads", { recursive: true });
+        const path = `/workspace/uploads/${crypto.randomUUID()}-${safeName}`;
+        await this.workspace.fs.writeFile(path, bytes);
+        return { path, size: bytes.byteLength };
+      }
+    }
   );
   readonly webSockets = new WebSockets(this.sockets.options());
   readonly lifecycle = Lifecycle.install(this)
