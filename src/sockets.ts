@@ -27,6 +27,59 @@ export interface SessionMcpBridge {
   remove(name: string): Promise<void>;
 }
 
+export interface SessionWorkspaceBridge {
+  list(path: string): Promise<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>;
+  read(path: string): Promise<{ content: string; size: number; modifiedAt: number }>;
+  upload(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }>;
+}
+
+const MAX_ATTACHMENT_COUNT = 3;
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+
+function normalizeWorkspacePath(value: string): string {
+  if (typeof value !== "string" || value.includes("\0")) {
+    throw new Error("Invalid workspace path");
+  }
+  const segments = value.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (segments[0] !== "workspace" || segments.some((part) => part === "." || part === "..")) {
+    throw new Error("Workspace paths must stay inside /workspace");
+  }
+  return "/" + segments.join("/");
+}
+
+function sanitizeAttachmentName(value: string): string {
+  if (value.length > 255 || value.includes("\0")) {
+    throw new Error("Attachment filenames must be 255 characters or fewer");
+  }
+  return value
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/^\.+/, "")
+    .slice(0, 96) || "attachment";
+}
+
+function decodeAttachment(value: string): Uint8Array {
+  if (
+    typeof value !== "string" ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+  ) {
+    throw new Error("Invalid attachment encoding");
+  }
+  if (value.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
+    throw new Error("Each attachment is limited to 2 MiB");
+  }
+  const decoded = atob(value);
+  if (decoded.length > MAX_ATTACHMENT_BYTES) {
+    throw new Error("Each attachment is limited to 2 MiB");
+  }
+  const bytes = new Uint8Array(decoded.length);
+  for (let index = 0; index < decoded.length; index += 1) {
+    bytes[index] = decoded.charCodeAt(index);
+  }
+  return bytes;
+}
+
 const SESSION_TAG_PREFIX = "opencode-session:";
 const SESSION_QUERY = "session";
 /** A bound on one prompt; this example has no other quotas. */
@@ -109,6 +162,7 @@ export class OpenCodeSessionSockets {
   readonly #getWebSockets: (tag?: string) => WebSocket[];
   readonly #modelRouter?: SessionModelRouterBridge;
   readonly #mcp?: SessionMcpBridge;
+  readonly #workspace?: SessionWorkspaceBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -121,12 +175,14 @@ export class OpenCodeSessionSockets {
     harness: OpenCodeHarness,
     getWebSockets: (tag?: string) => WebSocket[],
     modelRouter?: SessionModelRouterBridge,
-    mcp?: SessionMcpBridge
+    mcp?: SessionMcpBridge,
+    workspace?: SessionWorkspaceBridge
   ) {
     this.#harness = harness;
     this.#getWebSockets = getWebSockets;
     this.#modelRouter = modelRouter;
     this.#mcp = mcp;
+    this.#workspace = workspace;
   }
 
   options(): WebSocketsOptions {
@@ -179,6 +235,10 @@ export class OpenCodeSessionSockets {
     if (this.#mcp) {
       send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
     }
+    if (this.#workspace) {
+      const path = "/workspace";
+      send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
+    }
     if (this.#modelRouter) {
       const routerState = await this.#modelRouter.getState();
       await this.#harness.session(session).setModel(routerState.activeModel);
@@ -226,16 +286,50 @@ export class OpenCodeSessionSockets {
     const handle = this.#harness.session(session);
     switch (message.type) {
       case "submit": {
-        if (typeof message.text !== "string" || message.text.trim() === "") {
-          throw new Error("Nothing to send");
+        if (typeof message.text !== "string") {
+          throw new Error("Message text must be a string");
         }
-        if (message.text.length > MAX_PROMPT_LENGTH) {
+        const attachments = message.attachments ?? [];
+        if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENT_COUNT) {
+          throw new Error("Attach up to 3 files per message");
+        }
+        if (attachments.length > 0 && !this.#workspace) {
+          throw new Error("Workspace file storage is unavailable");
+        }
+        let totalAttachmentBytes = 0;
+        const decodedAttachments: Array<{ name: string; bytes: Uint8Array }> = [];
+        const uploaded: Array<{ name: string; path: string; size: number }> = [];
+        for (const attachment of attachments) {
+          if (!attachment || typeof attachment.name !== "string" || typeof attachment.contentBase64 !== "string") {
+            throw new Error("Invalid attachment");
+          }
+          const bytes = decodeAttachment(attachment.contentBase64);
+          totalAttachmentBytes += bytes.byteLength;
+          if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+            throw new Error("Total attachments are limited to 4 MiB per message");
+          }
+          decodedAttachments.push({ name: sanitizeAttachmentName(attachment.name), bytes });
+        }
+        for (const attachment of decodedAttachments) {
+          const saved = await this.#workspace!.upload(attachment.name, attachment.bytes);
+          uploaded.push({ name: attachment.name, ...saved });
+        }
+        const attachmentContext = uploaded.length
+          ? [
+              "",
+              "Files attached by the user and saved in the workspace:",
+              ...uploaded.map((file) => `- ${file.name} (${file.size} bytes): ${file.path}`),
+              "Read these files with the workspace read tool as needed."
+            ].join("\n")
+          : "";
+        const submittedText = (message.text.trim() || "Please inspect the attached files.") + attachmentContext;
+        if (submittedText.length > MAX_PROMPT_LENGTH) {
           throw new Error(
             `Prompts are limited to ${MAX_PROMPT_LENGTH.toLocaleString()} characters`
           );
         }
         this.#watch(session);
-        const receipt = await handle.submit(message.text, {
+        const receipt = await handle.submit(submittedText, {
           whenBusy: message.whenBusy === "steer" ? "steer" : "followUp"
         });
         await this.#broadcastSnapshot(session);
@@ -267,6 +361,20 @@ export class OpenCodeSessionSockets {
         const state = await this.#mcp.list();
         send(connection, { type: "mcp_state", ...state });
         return state;
+      }
+      case "workspace_list": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const path = normalizeWorkspacePath(message.path);
+        const entries = await this.#workspace.list(path);
+        send(connection, { type: "workspace_files", path, entries });
+        return { path, entries };
+      }
+      case "workspace_read": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const path = normalizeWorkspacePath(message.path);
+        const file = await this.#workspace.read(path);
+        send(connection, { type: "workspace_file", path, ...file });
+        return { path, size: file.size };
       }
       case "mcp_add": {
         if (!this.#mcp) throw new Error("MCP manager is not configured");
