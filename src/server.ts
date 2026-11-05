@@ -94,7 +94,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
         const entries = await this.workspace.fs.readdir(path);
         return entries.map((entry) => ({
           name: entry.name,
-          path: path === "/" ? `/${entry.name}` : `${path.replace(/\\/$/, "")}/${entry.name}`,
+          path: path === "/" ? `/${entry.name}` : `${path.replace(/\/$/, "")}/${entry.name}`,
           isDirectory: entry.isDirectory
         }));
       },
@@ -105,7 +105,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
           throw new Error("This file is larger than the 256 KiB preview limit. Ask Mizan to inspect it instead.");
         }
         const content = await this.workspace.fs.readFile(path, "utf8");
-        if (content.includes("\\0")) {
+        if (content.includes("\0")) {
           throw new Error("Binary files cannot be previewed as text. Attach the file to a chat message instead.");
         }
         return { content, size: metadata.size, modifiedAt: metadata.mtime };
@@ -113,8 +113,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
       upload: async (name, bytes) => {
         const safeName = name
           .normalize("NFKC")
-          .replace(/[^\\p{L}\\p{N}._-]+/gu, "-")
-          .replace(/^\\.+/, "")
+          .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+          .replace(/^\.+/, "")
           .slice(0, 96) || "attachment";
         await this.workspace.fs.mkdir("/workspace/uploads", { recursive: true });
         const path = `/workspace/uploads/${crypto.randomUUID()}-${safeName}`;
