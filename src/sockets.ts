@@ -38,7 +38,7 @@ const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
 function normalizeWorkspacePath(value: string): string {
-  if (typeof value !== "string" || value.includes("\\0")) {
+  if (typeof value !== "string" || value.includes("\0")) {
     throw new Error("Invalid workspace path");
   }
   const segments = value.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -54,6 +54,9 @@ function decodeAttachment(value: string): Uint8Array {
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
   ) {
     throw new Error("Invalid attachment encoding");
+  }
+  if (value.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
+    throw new Error("Each attachment is limited to 2 MiB");
   }
   const decoded = atob(value);
   if (decoded.length > MAX_ATTACHMENT_BYTES) {
