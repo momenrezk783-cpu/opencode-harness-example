@@ -529,11 +529,11 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={() => setModelSettingsOpen((open) => !open)}
+              onClick={() => setMcpOpen((open) => !open)}
               className="inline-flex items-center gap-1.5 transition hover:text-[#F7F4EC]"
             >
               <PlugsIcon size={14} className="text-[#C8A36A]" />
-              <span>Plugins & Router</span>
+              <span>External MCP</span>
             </button>
           </div>
           <span className="font-mono text-[11px] text-[#C4BAA6]/75">
