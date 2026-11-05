@@ -1016,6 +1016,7 @@ function App() {
 
         {/* Main Body: File tabs and the active chat share one workspace surface. */}
         {activeTab !== "chat" ? (
+          <>
           <main className="mizan-file-viewer min-h-0 flex-1 overflow-hidden px-4 pb-3 sm:px-6">
             {activeFile ? (
               <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/80">
@@ -1035,6 +1036,7 @@ function App() {
           <div className="shrink-0 px-4 pt-2 pb-1">
             <div className="mx-auto max-w-3xl">{renderComposer()}</div>
           </div>
+          </>
         ) : empty ? (
           <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12">
             <div className="w-full max-w-3xl">
