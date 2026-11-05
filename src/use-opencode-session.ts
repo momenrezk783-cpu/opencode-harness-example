@@ -72,6 +72,9 @@ type State = {
   readonly sessions: readonly OpenCodeSessionInfo[];
   readonly modelRouter: ModelRouterState | undefined;
   readonly mcpServers: readonly { name: string; url: string; enabled: boolean; status?: string }[];
+  readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
+  readonly workspacePath: string;
+  readonly workspaceFile: { path: string; content: string; size: number; modifiedAt: number } | undefined;
   /** Live deltas by assistant message id, until a snapshot catches up. */
   readonly live: Readonly<Record<string, LiveText>>;
   readonly error: string | undefined;
@@ -85,6 +88,9 @@ const INITIAL_STATE: State = {
   sessions: [],
   modelRouter: undefined,
   mcpServers: [],
+  workspaceEntries: [],
+  workspacePath: "/workspace",
+  workspaceFile: undefined,
   live: {},
   error: undefined
 };
@@ -153,6 +159,26 @@ export function useOpenCodeSession(
           return;
         case "mcp_state":
           setState((current) => ({ ...current, mcpServers: message.servers }));
+          return;
+        case "workspace_files":
+          setState((current) => ({
+            ...current,
+            workspacePath: message.path,
+            workspaceEntries: message.entries,
+            error: undefined
+          }));
+          return;
+        case "workspace_file":
+          setState((current) => ({
+            ...current,
+            workspaceFile: {
+              path: message.path,
+              content: message.content,
+              size: message.size,
+              modifiedAt: message.modifiedAt
+            },
+            error: undefined
+          }));
           return;
         case "model_router":
           setState((current) => ({
@@ -229,9 +255,13 @@ export function useOpenCodeSession(
 
   /** Idle: starts a run. Busy: queued as a follow-up, or steers the run. */
   const submit = useCallback(
-    (text: string, whenBusy: "followUp" | "steer" = "followUp") => {
+    (
+      text: string,
+      whenBusy: "followUp" | "steer" = "followUp",
+      attachments?: readonly { name: string; contentBase64: string }[]
+    ) => {
       setState((current) => ({ ...current, error: undefined }));
-      send({ type: "submit", id: crypto.randomUUID(), text, whenBusy });
+      send({ type: "submit", id: crypto.randomUUID(), text, whenBusy, attachments });
     },
     [send]
   );
@@ -239,6 +269,16 @@ export function useOpenCodeSession(
   const manageMcp = useCallback(
     (message: Extract<ClientMessage, { type: "mcp_list" | "mcp_add" | "mcp_set_enabled" | "mcp_remove" }>) =>
       send({ ...message, id: crypto.randomUUID() }),
+    [send]
+  );
+
+  const browseWorkspace = useCallback(
+    (path = "/workspace") => send({ type: "workspace_list", id: crypto.randomUUID(), path }),
+    [send]
+  );
+
+  const openWorkspaceFile = useCallback(
+    (path: string) => send({ type: "workspace_read", id: crypto.randomUUID(), path }),
     [send]
   );
 
@@ -311,5 +351,5 @@ export function useOpenCodeSession(
     }));
   }, []);
 
-  return { ...state, submit, abort, create, setModelPolicy, manageMcp, fail };
+  return { ...state, submit, abort, create, setModelPolicy, manageMcp, browseWorkspace, openWorkspaceFile, fail };
 }
