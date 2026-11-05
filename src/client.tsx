@@ -410,13 +410,11 @@ function App() {
     setSession(ROOT_SESSION);
   });
 
+  const connected = status === "open";
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, live, busy]);
-
-  useEffect(() => {
-    if (connected) browseWorkspace("/workspace");
-  }, [connected, browseWorkspace]);
 
   useEffect(() => {
     if (!workspaceFile) return;
@@ -427,7 +425,6 @@ function App() {
     setActiveTab(workspaceFile.path);
   }, [workspaceFile]);
 
-  const connected = status === "open";
   const queued = pending.filter((operation) => operation.status === "queued");
   const activeModelId = modelRouter?.activeModel.id ?? MODEL;
   const activeModelShort = activeModelId.split("/").at(-1) ?? "glm-4.7-flash";
@@ -591,7 +588,7 @@ function App() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={prompt.trim() === ""}
+                  disabled={prompt.trim() === "" && pendingAttachments.length === 0}
                   onClick={() => submit("steer")}
                   className="rounded-full border border-[#C8A36A]/40 bg-[#082840] px-3 py-1 text-xs font-medium text-[#F7F4EC] disabled:opacity-40"
                 >
