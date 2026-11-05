@@ -43,7 +43,8 @@ function validateServer(name: string, url: string): StoredMcpServer {
     throw new Error("Only HTTPS remote MCP servers are supported in this release.");
   }
   const host = parsed.hostname.toLowerCase();
-  if (host.startsWith("[") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || parsed.username || parsed.password) {
+  const isIpv4Literal = host.split(".").length === 4 && host.split(".").every((part) => part.length > 0 && [...part].every((char) => char >= "0" && char <= "9"));
+  if (host.startsWith("[") || isIpv4Literal || parsed.username || parsed.password) {
     throw new Error("Use a public DNS hostname without embedded credentials for a remote MCP server.");
   }
   if (
