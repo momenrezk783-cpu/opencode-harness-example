@@ -12,6 +12,7 @@ type Storage = {
 };
 
 type McpEditor = {
+  list(): readonly (readonly [string, unknown])[];
   set(name: string, config: { type: "remote"; url: string; disabled?: boolean }): void;
   remove(name: string): void;
 };
