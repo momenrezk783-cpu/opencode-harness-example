@@ -353,6 +353,9 @@ function App() {
     () => window.matchMedia("(min-width: 1024px)").matches
   );
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const [mcpName, setMcpName] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -362,6 +365,8 @@ function App() {
     pending,
     sessions,
     modelRouter,
+    mcpServers,
+    manageMcp,
     live,
     error,
     submit: submitPrompt,
@@ -601,11 +606,12 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={() => setModelSettingsOpen((open) => !open)}
+              onClick={() => setMcpOpen((open) => !open)}
               className="mizan-sidebar-nav-item w-full text-left"
+              aria-expanded={mcpOpen}
             >
               <PlugsIcon size={15} className="text-[#C8A36A]" />
-              <span>Plugins & Router</span>
+              <span>External MCP Services</span>
             </button>
             <button
               type="button"
@@ -637,6 +643,44 @@ function App() {
               </span>
             </button>
           </div>
+
+          {mcpOpen ? (
+            <section className="mt-3 border-b border-[#C8A36A]/15 pb-3" aria-label="External MCP services">
+              <div className="mb-2 flex items-center justify-between px-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">Remote MCP</p>
+                <button type="button" onClick={() => manageMcp({ type: "mcp_list" })} className="text-[11px] text-[#C8A36A]">Refresh</button>
+              </div>
+              <form
+                className="space-y-2 px-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!mcpName.trim() || !mcpUrl.trim()) return;
+                  manageMcp({ type: "mcp_add", name: mcpName, url: mcpUrl });
+                  setMcpName("");
+                  setMcpUrl("");
+                }}
+              >
+                <input value={mcpName} onChange={(event) => setMcpName(event.target.value)} placeholder="Server name" aria-label="MCP server name" className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#07111A] px-2.5 py-2 text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/60" />
+                <input value={mcpUrl} onChange={(event) => setMcpUrl(event.target.value)} placeholder="https://example.com/mcp" aria-label="Remote MCP URL" type="url" className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#07111A] px-2.5 py-2 text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/60" />
+                <button type="submit" disabled={!connected || !mcpName.trim() || !mcpUrl.trim()} className="w-full rounded-lg border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-3 py-2 text-xs font-semibold text-[#F7F4EC] disabled:opacity-40">Add remote server</button>
+              </form>
+              <div className="mt-3 space-y-2 px-2">
+                {mcpServers.length === 0 ? <p className="text-xs text-[#C4BAA6]/70">No external MCP servers connected yet.</p> : mcpServers.map((server) => (
+                  <div key={server.name} className="rounded-lg border border-[#C8A36A]/20 bg-[#082840]/45 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-xs font-semibold text-[#F7F4EC]">{server.name}</span>
+                      <span className="shrink-0 text-[10px] text-[#C8A36A]">{server.status ?? (server.enabled ? "starting" : "disabled")}</span>
+                    </div>
+                    <p className="mt-1 truncate font-mono text-[10px] text-[#C4BAA6]/70">{server.url}</p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <button type="button" disabled={!connected} onClick={() => manageMcp({ type: "mcp_set_enabled", name: server.name, enabled: !server.enabled })} className="text-[11px] text-[#C8A36A]">{server.enabled ? "Disable" : "Enable"}</button>
+                      <button type="button" disabled={!connected} onClick={() => { if (window.confirm(`Remove MCP server “${server.name}”?`)) manageMcp({ type: "mcp_remove", name: server.name }); }} className="text-[11px] text-red-300">Remove</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           {/* Workspace Section */}
           <div className="mt-3 border-b border-[#C8A36A]/15 pb-3">
