@@ -8,8 +8,15 @@ import {
   BrainIcon,
   CheckCircleIcon,
   CodeIcon,
+  File as FileIcon,
   FilePlusIcon,
+  FileText as FileTextIcon,
+  Folder as FolderIcon,
   FolderOpen as FolderOpenIcon,
+  Paperclip as PaperclipIcon,
+  CaretLeft as CaretLeftIcon,
+  ArrowClockwise as RefreshIcon,
+  X as XIcon,
   GearIcon,
   GitBranchIcon,
   Lightning as LightningIcon,
@@ -343,6 +350,16 @@ function Message({
   }
 }
 
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
 function App() {
   const [object] = useState(getObject);
   const [session, setSession] = useState(
@@ -356,6 +373,15 @@ function App() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [mcpName, setMcpName] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
+  const [fileTabs, setFileTabs] = useState<Array<{
+    path: string;
+    content: string;
+    size: number;
+    modifiedAt: number;
+  }>>([]);
+  const [activeTab, setActiveTab] = useState("chat");
+  const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -367,6 +393,11 @@ function App() {
     modelRouter,
     mcpServers,
     manageMcp,
+    workspaceEntries,
+    workspacePath,
+    workspaceFile,
+    browseWorkspace,
+    openWorkspaceFile,
     live,
     error,
     submit: submitPrompt,
@@ -382,6 +413,19 @@ function App() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, live, busy]);
+
+  useEffect(() => {
+    if (connected) browseWorkspace("/workspace");
+  }, [connected, browseWorkspace]);
+
+  useEffect(() => {
+    if (!workspaceFile) return;
+    setFileTabs((current) => {
+      const next = current.filter((file) => file.path !== workspaceFile.path);
+      return [...next, workspaceFile];
+    });
+    setActiveTab(workspaceFile.path);
+  }, [workspaceFile]);
 
   const connected = status === "open";
   const queued = pending.filter((operation) => operation.status === "queued");
@@ -400,11 +444,23 @@ function App() {
     setSession(next);
   };
 
-  const submit = (whenBusy: "followUp" | "steer" = "followUp") => {
+  const submit = async (whenBusy: "followUp" | "steer" = "followUp") => {
     const text = prompt.trim();
-    if (!text || !connected) return;
+    if ((!text && pendingAttachments.length === 0) || !connected) return;
+    const files = [...pendingAttachments];
     setPrompt("");
-    submitPrompt(text, whenBusy);
+    setPendingAttachments([]);
+    try {
+      const attachments = await Promise.all(
+        files.map(async (file) => ({
+          name: file.name,
+          contentBase64: await fileToBase64(file)
+        }))
+      );
+      submitPrompt(text, whenBusy, attachments);
+    } catch (cause) {
+      fail(cause);
+    }
   };
 
   const unseen = Object.entries(live).filter(
@@ -421,6 +477,11 @@ function App() {
       (message) =>
         message.type === "assistant" && message.time.completed === undefined
     );
+  const activeFile = fileTabs.find((file) => file.path === activeTab);
+  const workspaceParent =
+    workspacePath === "/workspace"
+      ? "/workspace"
+      : workspacePath.split("/").slice(0, -1).join("/") || "/workspace";
 
   /** Shared Kimi-style Composer Box */
   const renderComposer = () => (
@@ -432,6 +493,43 @@ function App() {
       className="w-full"
     >
       <div className="mizan-prompt-box">
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          aria-label="Attach files"
+          onChange={(event) => {
+            const incoming = Array.from(event.target.files ?? []);
+            const valid = incoming.filter((file) => file.size <= 2 * 1024 * 1024);
+            const combined = [...pendingAttachments, ...valid];
+            const limited = combined.slice(0, 3);
+            const total = limited.reduce((sum, file) => sum + file.size, 0);
+            if (valid.length !== incoming.length) {
+              fail(new Error("Each attachment must be 2 MiB or smaller."));
+            } else if (combined.length > 3) {
+              fail(new Error("Attach up to 3 files per message."));
+            } else if (total > 4 * 1024 * 1024) {
+              fail(new Error("Total attachments are limited to 4 MiB per message."));
+            } else {
+              setPendingAttachments(limited);
+            }
+            event.target.value = "";
+          }}
+        />
+        {pendingAttachments.length > 0 ? (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {pendingAttachments.map((file, index) => (
+              <span key={file.name + "-" + file.lastModified + "-" + index} className="mizan-attachment-chip">
+                <FileIcon size={13} />
+                <span className="max-w-40 truncate">{file.name}</span>
+                <button type="button" aria-label={"Remove " + file.name} onClick={() => setPendingAttachments((current) => current.filter((item) => item !== file))}>
+                  <XIcon size={13} />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
         <InputArea
           value={prompt}
           onValueChange={setPrompt}
@@ -455,6 +553,15 @@ function App() {
         {/* Composer Bottom Toolbar (Kimi Layout: Left "+", Model/Action right) */}
         <div className="mt-2 flex items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach files to this message"
+              aria-label="Attach files"
+              className="inline-flex size-7 items-center justify-center rounded-full border border-[#C8A36A]/30 bg-[#082840]/70 text-[#C8A36A] transition hover:border-[#C8A36A] hover:bg-[#C8A36A]/15"
+            >
+              <PaperclipIcon size={14} />
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -503,7 +610,7 @@ function App() {
               <button
                 type="submit"
                 aria-label="Send message"
-                disabled={!connected || prompt.trim() === ""}
+                disabled={!connected || (prompt.trim() === "" && pendingAttachments.length === 0)}
                 className="mizan-send-btn"
               >
                 <ArrowUpIcon size={16} weight="bold" />
@@ -517,11 +624,10 @@ function App() {
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() =>
-                setPrompt(
-                  "Read the workspace directory /workspace and show active repository status."
-                )
-              }
+              onClick={() => {
+                setSessionsOpen(true);
+                browseWorkspace("/workspace");
+              }}
               className="inline-flex items-center gap-1.5 transition hover:text-[#F7F4EC]"
             >
               <FolderOpenIcon size={14} className="text-[#C8A36A]" />
@@ -683,22 +789,35 @@ function App() {
           ) : null}
 
           {/* Workspace Section */}
-          <div className="mt-3 border-b border-[#C8A36A]/15 pb-3">
-            <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">
-              Workspace
-            </p>
-            <button
-              type="button"
-              onClick={() =>
-                setPrompt(
-                  "List all files inside /workspace and show current git status."
-                )
-              }
-              className="mizan-sidebar-nav-item w-full text-left"
-            >
-              <FolderOpenIcon size={15} className="text-[#C8A36A]" />
-              <span className="truncate">/workspace</span>
-            </button>
+          <div className="mizan-workspace-browser mt-3 border-b border-[#C8A36A]/15 pb-3">
+            <div className="mb-2 flex items-center justify-between px-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">Workspace</p>
+              <button type="button" aria-label="Refresh workspace files" title="Refresh" onClick={() => browseWorkspace(workspacePath)} className="rounded-md p-1 text-[#C8A36A] hover:bg-[#082840]">
+                <RefreshIcon size={14} />
+              </button>
+            </div>
+            <div className="mb-2 flex items-center gap-1 px-2">
+              <button type="button" disabled={workspacePath === "/workspace"} onClick={() => browseWorkspace(workspaceParent)} className="rounded-md p-1 text-[#C8A36A] disabled:opacity-30" aria-label="Go to parent folder">
+                <CaretLeftIcon size={14} />
+              </button>
+              <span className="min-w-0 truncate font-mono text-[10px] text-[#C4BAA6]/75">{workspacePath}</span>
+            </div>
+            <div className="max-h-56 space-y-0.5 overflow-y-auto px-1">
+              {workspaceEntries.length === 0 ? (
+                <p className="px-3 py-2 text-[11px] text-[#C4BAA6]/60">This folder is empty.</p>
+              ) : workspaceEntries.map((entry) => (
+                <button
+                  key={entry.path}
+                  type="button"
+                  title={entry.path}
+                  onClick={() => entry.isDirectory ? browseWorkspace(entry.path) : openWorkspaceFile(entry.path)}
+                  className="mizan-workspace-entry"
+                >
+                  {entry.isDirectory ? <FolderIcon size={14} className="shrink-0 text-[#C8A36A]" /> : <FileTextIcon size={14} className="shrink-0 text-[#C4BAA6]" />}
+                  <span className="min-w-0 flex-1 truncate">{entry.name}{entry.isDirectory ? "/" : ""}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Chats / Sessions History */}
@@ -794,6 +913,24 @@ function App() {
             </div>
           </div>
 
+          <div className="mizan-file-tabs mt-3" role="tablist" aria-label="Open workspace files">
+            <button type="button" role="tab" aria-selected={activeTab === "chat"} onClick={() => setActiveTab("chat")} className={"mizan-file-tab " + (activeTab === "chat" ? "is-active" : "")}>
+              <BrainIcon size={14} />
+              <span>Chat</span>
+            </button>
+            {fileTabs.map((file) => (
+              <div key={file.path} className={"mizan-file-tab-wrap " + (activeTab === file.path ? "is-active" : "")}>
+                <button type="button" role="tab" aria-selected={activeTab === file.path} onClick={() => setActiveTab(file.path)} className="mizan-file-tab-open">
+                  <FileTextIcon size={13} />
+                  <span>{file.path.split("/").at(-1)}</span>
+                </button>
+                <button type="button" aria-label={"Close " + file.path} onClick={() => { setFileTabs((current) => current.filter((item) => item.path !== file.path)); if (activeTab === file.path) setActiveTab("chat"); }} className="mizan-file-tab-close">
+                  <XIcon size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+
           {/* Collapsible Model Router Drawer */}
           {modelSettingsOpen && routerConfig ? (
             <div className="mx-auto mt-3 max-w-3xl rounded-xl border border-[#C8A36A]/30 bg-[#082840]/85 p-3.5 backdrop-blur-md">
@@ -864,8 +1001,25 @@ function App() {
           ) : null}
         </header>
 
-        {/* Main Body: Either Centered Kimi Hero (when empty) OR Active Chat Stream */}
-        {empty ? (
+        {/* Main Body: File tabs and the active chat share one workspace surface. */}
+        {activeTab !== "chat" ? (
+          <main className="mizan-file-viewer min-h-0 flex-1 overflow-hidden px-4 pb-3 sm:px-6">
+            {activeFile ? (
+              <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/80">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C8A36A]/20 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#F7F4EC]">{activeFile.path.split("/").at(-1)}</p>
+                    <p className="truncate font-mono text-[10px] text-[#C4BAA6]/70">{activeFile.path}</p>
+                  </div>
+                  <span className="shrink-0 text-[10px] text-[#C4BAA6]/70">{activeFile.size.toLocaleString()} bytes</span>
+                </div>
+                <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-6 text-[#F7F4EC] whitespace-pre-wrap break-words">{activeFile.content}</pre>
+              </section>
+            ) : (
+              <div className="p-6 text-sm text-[#C4BAA6]">Loading file…</div>
+            )}
+          </main>
+        ) : empty ? (
           <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12">
             <div className="w-full max-w-3xl">
               {/* Centered Brand Title (KIMI style -> MIZAN) */}
