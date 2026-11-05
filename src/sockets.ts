@@ -20,6 +20,13 @@ export interface SessionModelRouterBridge {
   updateState(patch: ModelRouterPatch): Promise<ModelRouterState>;
 }
 
+export interface SessionMcpBridge {
+  list(): Promise<{ servers: Array<{ name: string; url: string; enabled: boolean; status?: string }> }>;
+  add(name: string, url: string): Promise<void>;
+  setEnabled(name: string, enabled: boolean): Promise<void>;
+  remove(name: string): Promise<void>;
+}
+
 const SESSION_TAG_PREFIX = "opencode-session:";
 const SESSION_QUERY = "session";
 /** A bound on one prompt; this example has no other quotas. */
@@ -101,6 +108,7 @@ export class OpenCodeSessionSockets {
   readonly #harness: OpenCodeHarness;
   readonly #getWebSockets: (tag?: string) => WebSocket[];
   readonly #modelRouter?: SessionModelRouterBridge;
+  readonly #mcp?: SessionMcpBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -112,11 +120,13 @@ export class OpenCodeSessionSockets {
   constructor(
     harness: OpenCodeHarness,
     getWebSockets: (tag?: string) => WebSocket[],
-    modelRouter?: SessionModelRouterBridge
+    modelRouter?: SessionModelRouterBridge,
+    mcp?: SessionMcpBridge
   ) {
     this.#harness = harness;
     this.#getWebSockets = getWebSockets;
     this.#modelRouter = modelRouter;
+    this.#mcp = mcp;
   }
 
   options(): WebSocketsOptions {
@@ -166,6 +176,9 @@ export class OpenCodeSessionSockets {
     }
     send(connection, { type: "hello", session });
     send(connection, { type: "sessions", sessions });
+    if (this.#mcp) {
+      send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
+    }
     if (this.#modelRouter) {
       const routerState = await this.#modelRouter.getState();
       await this.#harness.session(session).setModel(routerState.activeModel);
@@ -248,6 +261,40 @@ export class OpenCodeSessionSockets {
           send(socket, { type: "sessions", sessions });
         }
         return { session: created.id };
+      }
+      case "mcp_list": {
+        if (!this.#mcp) throw new Error("MCP manager is not configured");
+        const state = await this.#mcp.list();
+        send(connection, { type: "mcp_state", ...state });
+        return state;
+      }
+      case "mcp_add": {
+        if (!this.#mcp) throw new Error("MCP manager is not configured");
+        if (typeof message.name !== "string" || typeof message.url !== "string") {
+          throw new Error("MCP server name and URL are required");
+        }
+        await this.#mcp.add(message.name, message.url);
+        const state = await this.#mcp.list();
+        for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
+        return state;
+      }
+      case "mcp_set_enabled": {
+        if (!this.#mcp) throw new Error("MCP manager is not configured");
+        if (typeof message.name !== "string" || typeof message.enabled !== "boolean") {
+          throw new Error("MCP server name and enabled state are required");
+        }
+        await this.#mcp.setEnabled(message.name, message.enabled);
+        const state = await this.#mcp.list();
+        for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
+        return state;
+      }
+      case "mcp_remove": {
+        if (!this.#mcp) throw new Error("MCP manager is not configured");
+        if (typeof message.name !== "string") throw new Error("MCP server name is required");
+        await this.#mcp.remove(message.name);
+        const state = await this.#mcp.list();
+        for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
+        return state;
       }
       case "resync":
         if (this.#modelRouter) {
