@@ -305,7 +305,7 @@ export class OpenCodeSessionSockets {
               "Files attached by the user and saved in the workspace:",
               ...uploaded.map((file) => `- ${file.name} (${file.size} bytes): ${file.path}`),
               "Read these files with the workspace read tool as needed."
-            ].join("\\n")
+            ].join("\n")
           : "";
         const submittedText = (message.text.trim() || "Please inspect the attached files.") + attachmentContext;
         if (submittedText.length > MAX_PROMPT_LENGTH) {
