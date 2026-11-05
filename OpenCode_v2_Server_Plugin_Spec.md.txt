@@ -1,0 +1,269 @@
+﻿OpenCode v2 Server Plugin Specification (Agent Reference)
+AGENT INSTRUCTION: Use this specification to build, modify, and integrate OpenCode v2 Server Plugins [cite: 0]. When you need deeper context on related subsystems (Overview, RPC, TUI, GUI, Effect, or SDK), use your fetch tool on the URLs listed in Section 1 [cite: 0].
+1. Documentation Index (Fetchable URLs for Agent)
+If a task requires information outside the core Server Plugin API, fetch the relevant URL below [cite: 0]:
+
+
+* Server Plugins (Current Spec): https://opencode.ai/v2/docs/build/plugins/server [cite: 0]
+* Plugin Package Overview & Layout: https://opencode.ai/v2/docs/build/plugins/overview [cite: 0]
+* TUI Plugins: https://opencode.ai/v2/docs/build/plugins/tui [cite: 0]
+* GUI Plugins: https://opencode.ai/v2/docs/build/plugins/gui [cite: 0]
+* Plugin RPC (Client-Server Communication): https://opencode.ai/v2/docs/build/plugins/rpc [cite: 0]
+* Effect-TS Plugin Architecture: https://opencode.ai/v2/docs/build/effect/plugins [cite: 0]
+* Effect RPC: https://opencode.ai/v2/docs/build/effect/rpc [cite: 0]
+* JavaScript Client SDK: https://opencode.ai/v2/docs/build/sdk/overview [cite: 0]
+* Cloudflare SDK Integration: https://opencode.ai/v2/docs/build/sdk/cloudflare [cite: 0]
+* Migrate from V1: https://opencode.ai/v2/docs/build/plugins/migrate-from-v1 [cite: 0]
+
+
+________________
+
+
+2. Core Architecture & Lifecycle Rules
+1. Entrypoint: Defined using Plugin.define({ id, setup(ctx) }) imported from "@opencode/plugin" [cite: 0].
+2. Default Path: .opencode/plugins/<plugin-name>/index.ts or configured in opencode.jsonc [cite: 0].
+3. Lifecycle (setup): [cite: 0]
+   * Runs when the plugin loads [cite: 0].
+   * Can be sync or async [cite: 0].
+   * May return a cleanup callback () => void | Promise<void> that executes when the plugin unloads [cite: 0].
+4. Configuration (opencode.jsonc): [cite: 0]
+
+
+{
+  "plugins": [
+    {
+      "package": "./plugins/my-plugin",
+      "options": { "strict": true }
+    }
+  ]
+}
+``` [cite: 0]
+
+5. Context (ctx): [cite: 0]
+   * ctx is an OpenCode Server Client plus plugin-only methods (transform, reload, options, location, storage) [cite: 0].
+   * ctx.app.version: Current OpenCode version string [cite: 0].
+   * ctx.options: Key-value object passed from opencode.jsonc [cite: 0].
+   * ctx.location: { directory: string, workspaceID?: string, project: { id: string, directory: string, canonical: string } } [cite: 0].
+   * ctx.storage: Persistent plugin key-value storage (e.g., await ctx.storage.set("key", value)) [cite: 0].
+
+
+________________
+
+
+3. The Transform & Reload Pattern (CRITICAL)
+OpenCode manages domain state (Agents, Providers, Models, Commands, Integrations) via synchronous Transforms [cite: 0]:
+
+
+* Rule 1 (Synchronous Edits): Callbacks inside ctx.<domain>.transform((editor) => { ... }) MUST be synchronous, cheap, and repeatable [cite: 0].
+* Rule 2 (External Data): Never fetch async data inside a transform callback. Load external data before registering the transform, store it in a mutable reference, and read that reference inside the transform [cite: 0].
+* Rule 3 (Reactivity via Reload): Captured external variables are NOT watched automatically. When external data changes, update the reference and call await ctx.<domain>.reload() [cite: 0].
+* Rule 4 (Execution Order): Provider transforms run first -> active providers materialize models -> Model transforms run in registration order [cite: 0].
+Standard Transform + Reload Template
+import { Plugin } from "@opencode/plugin"
+
+
+export default Plugin.define({
+  id: "custom.dynamic-loader",
+  async setup(ctx) {
+    const state = { providers: await fetchExternalProviders() }
+
+
+    await ctx.provider.transform((editor) => {
+      state.providers.forEach((p) => editor.add(p))
+    })
+
+
+    const refresh = async () => {
+      state.providers = await fetchExternalProviders()
+      await ctx.provider.reload()
+    }
+
+
+    const timer = setInterval(() => void refresh().catch(console.error), 60_000)
+    return () => clearInterval(timer)
+  },
+})
+``` [cite: 0]
+
+
+---
+
+
+## 4. Domain APIs & TypeScript Signatures
+
+
+### 4.1 Agent API (`ctx.agent`) [cite: 0]
+Read, modify, remove, or set the default agent [cite: 0].
+```typescript
+interface AgentContext {
+  list(input?: AgentListInput, requestOptions?: RequestOptions): Promise<AgentListOutput>
+  get(input: { agentID: string }, requestOptions?: RequestOptions): Promise<AgentGetOutput>
+  transform(callback: (editor: AgentEditor) => void): Promise<{ dispose(): Promise<void> }>
+  reload(): Promise<void>
+}
+
+
+interface AgentEditor {
+  list(): readonly AgentInfo[]
+  get(id: string): AgentInfo | undefined
+  default(id: string | undefined): void
+  update(id: string, update: (agent: AgentInfo) => void): void
+  remove(id: string): void
+}
+``` [cite: 0]
+**Pattern:** [cite: 0]
+```typescript
+await ctx.agent.transform((editor) => {
+  editor.default("build")
+  editor.update("build", (agent) => {
+    agent.description = "Custom build agent description"
+  })
+  editor.remove("legacy")
+})
+``` [cite: 0]
+
+
+### 4.2 Provider API (`ctx.provider`) [cite: 0]
+Add custom AI providers (e.g., local LLM servers, OpenAI-compatible endpoints) or modify existing provider headers/models [cite: 0].
+```typescript
+interface ProviderEditor {
+  list(): readonly ProviderRecord[]
+  get(providerID: string): ProviderRecord | undefined
+  add(input: { info: Provider.Info; models: readonly Model.Info[]; sourceConnection?: ConnectionInfo }): void
+  update(providerID: string, update: (provider: DeepMutable<Provider.Info>) => void): void
+  remove(providerID: string): void
+  readonly models: {
+    set(providerID: string, models: readonly Model.Info[]): void
+    update(providerID: string, modelID: string, update: (model: DeepMutable<Model.Info>) => void): void
+    remove(providerID: string, modelID: string): void
+  }
+}
+``` [cite: 0]
+**Pattern (Adding OpenAI-Compatible Local Provider):** [cite: 0]
+```typescript
+import { Model, Plugin, Provider } from "@opencode/plugin"
+
+
+export default Plugin.define({
+  id: "custom.local-llm",
+  async setup(ctx) {
+    const providerID = Provider.ID.make("local-ai")
+    const models = [{
+      ...Model.Info.default(providerID, Model.ID.make("coder")),
+      name: "Local Coder Model"
+    }]
+
+
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: {
+          ...Provider.Info.empty(providerID),
+          name: "Local AI",
+          activation: "enabled",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: "http://127.0.0.1:8000/v1" },
+        },
+        models,
+      })
+    })
+  },
+})
+``` [cite: 0]
+
+
+### 4.3 Model API (`ctx.model`) [cite: 0]
+Filter, enable/disable, set context limits, or enforce cost budgets across all active providers [cite: 0].
+```typescript
+interface ModelEditor {
+  list(providerID?: string): readonly DeepMutable<Model.Info>[]
+  get(providerID: string, modelID: string): DeepMutable<Model.Info> | undefined
+  update(providerID: string, modelID: string, update: (model: DeepMutable<Model.Info>) => void): void
+  remove(providerID: string, modelID: string): void
+  readonly default: {
+    get(): { providerID: string; modelID: string } | undefined
+    set(providerID: string, modelID: string): void
+  }
+  readonly provider: {
+    list(): readonly ProviderRecord[]
+    get(providerID: string): ProviderRecord | undefined
+  }
+}
+``` [cite: 0]
+**Pattern (Enforcing Cost Policy & Tool Capability):** [cite: 0]
+```typescript
+await ctx.model.transform((editor) => {
+  // Remove models costing > 20 on output
+  editor.list()
+    .filter((m) => m.cost.some((tier) => tier.output > 20))
+    .forEach((m) => editor.remove(m.providerID, m.id))
+
+
+  // Only enable Anthropic models that support tools
+  editor.list("anthropic").forEach((m) => {
+    editor.update(m.providerID, m.id, (draft) => {
+      draft.enabled = draft.capabilities.tools
+    })
+  })
+  editor.default.set("anthropic", "claude-sonnet-5-5")
+})
+``` [cite: 0]
+
+
+### 4.4 Command API (`ctx.command`) [cite: 0]
+Register custom slash/CLI commands that steer or queue prompts into an active session [cite: 0].
+```typescript
+interface CommandEditor {
+  add(definition: {
+    name: string
+    description?: string
+    execute(input: { sessionID: string; prompt: PromptInput; delivery: "steer" | "queue" }): Promise<void>
+  }):void
+}
+``` [cite: 0]
+**Pattern:** [cite: 0]
+```typescript
+await ctx.command.transform((editor) => {
+  editor.add({
+    name: "security-review",
+    description: "Review changes for security issues",
+    execute: async ({ sessionID, prompt, delivery }) => {
+      await ctx.session.prompt({
+        ...prompt,
+    sessionID,
+        text: `Review these changes for security issues.\n\n${prompt.text}`,
+        delivery,
+      })
+    },
+  })
+})
+``` [cite: 0]
+
+
+### 4.5 Integration API (`ctx.integration`) [cite: 0]
+Manage external service connections, API keys, OAuth flows, and CLI authentication methods [cite: 0].
+- **Read & Resolve Credentials:** [cite: 0]
+  ```typescript
+  const connection = await ctx.integration.connection.active("github")
+  const credential = connection ? await ctx.integration.connection.resolve(connection) : undefined
+  ``` [cite: 0]
+- **Connect via API Key:** [cite: 0]
+  ```typescript
+  await ctx.integration.connect.key({ integrationID: "github", key: process.env.GITHUB_TOKEN! })
+  ``` [cite: 0]
+- **OAuth / Command Flows:** [cite: 0]
+  - `ctx.integration.oauth.connect({ integrationID, methodID })` [cite: 0]
+  - `ctx.integration.oauth.status({ integrationID, attemptID })` [cite: 0]
+  - `ctx.integration.oauth.complete({ integrationID, attemptID, code })` [cite: 0]
+  - `ctx.integration.oauth.cancel({ integrationID, attemptID })` [cite: 0]
+  - `ctx.integration.command.connect / status / cancel` (for CLI-based auth flows) [cite: 0].
+- **Transform Auth Methods:** [cite: 0]
+  ```typescript
+  await ctx.integration.transform((editor) => {
+    editor.update("acme", (integration) => { integration.name = "Acme" })
+    editor.method.update({
+      integrationID: "acme",
+      method: { id: "cli", type: "command", label: "Sign in with Acme CLI", command: ["acme", "login"] },
+    })
+  })
+  ``` [cite: 0]
+
