@@ -261,7 +261,13 @@ export function useOpenCodeSession(
       attachments?: readonly { name: string; contentBase64: string }[]
     ) => {
       setState((current) => ({ ...current, error: undefined }));
-      send({ type: "submit", id: crypto.randomUUID(), text, whenBusy, attachments });
+      send({
+        type: "submit",
+        id: crypto.randomUUID(),
+        text,
+        whenBusy,
+        ...(attachments ? { attachments } : {})
+      });
     },
     [send]
   );
