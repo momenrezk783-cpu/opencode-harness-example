@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Ensure uploads directory exists
 const UPLOADS_DIR = '/workspace/uploads';
-if (!existsSync(uploadsDir)) {
+if (!existsSync(UPLOADS_DIR)) {
   mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
@@ -24,7 +24,7 @@ export async function handleFileUpload(request: Request): Promise<Response> {
     }
 
     const fileName = `${Date.now()}-${file.name.replace(/\s+/g, '_')}`;
-    const filePath = join uploadsDir, fileName);
+    const filePath = join(UPLOADS_DIR, fileName);
     
     const arrayBuffer = await file.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
