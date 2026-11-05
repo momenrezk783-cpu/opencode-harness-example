@@ -24,6 +24,7 @@ type McpApi = {
 };
 
 const STORAGE_KEY = "mizan.remote-mcp.v1";
+const CONFIG_PREFIX = "mizan-";
 const NAME_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
 
 function validateServer(name: string, url: string): StoredMcpServer {
@@ -42,6 +43,9 @@ function validateServer(name: string, url: string): StoredMcpServer {
     throw new Error("Only HTTPS remote MCP servers are supported in this release.");
   }
   const host = parsed.hostname.toLowerCase();
+  if (host.startsWith("[") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || parsed.username || parsed.password) {
+    throw new Error("Use a public DNS hostname without embedded credentials for a remote MCP server.");
+  }
   if (
     host === "localhost" ||
     host.endsWith(".localhost") ||
@@ -77,7 +81,7 @@ export class MizanMcpManager {
     this.#servers = (await this.#storage.get<Record<string, StoredMcpServer>>(STORAGE_KEY)) ?? {};
     await api.transform((editor) => {
       for (const server of Object.values(this.#servers)) {
-        editor.set(server.name, {
+        editor.set(`${CONFIG_PREFIX}${server.name}`, {
           type: "remote",
           url: server.url,
           disabled: !server.enabled
@@ -95,7 +99,7 @@ export class MizanMcpManager {
     return {
       servers: Object.values(this.#servers).map((server) => ({
         ...server,
-        status: statuses.get(server.name) ?? (server.enabled ? "starting" : "disabled")
+        status: statuses.get(`${CONFIG_PREFIX}${server.name}`) ?? (server.enabled ? "starting" : "disabled")
       }))
     };
   }
@@ -132,14 +136,14 @@ export class MizanMcpManager {
     const api = this.#requireApi();
     await api.transform((editor) => {
       for (const [name, server] of Object.entries(this.#servers)) {
-        editor.set(name, {
+        editor.set(`${CONFIG_PREFIX}${name}`, {
           type: "remote",
           url: server.url,
           disabled: !server.enabled
         });
       }
       for (const [name] of editor.list()) {
-        if (!this.#servers[name]) editor.remove(name);
+        if (name.startsWith(CONFIG_PREFIX) && !this.#servers[name.slice(CONFIG_PREFIX.length)]) editor.remove(name);
       }
     });
     await api.reload();
