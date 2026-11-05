@@ -244,6 +244,9 @@ export class OpenCodeSessionSockets {
       await this.#harness.session(session).setModel(routerState.activeModel);
       send(connection, { type: "model_router", ...routerState });
     }
+    // The welcome connection loads navigation metadata only. Do not restore
+    // the root transcript until the user explicitly chooses a chat.
+    if (new URL(ctx.request.url).searchParams.get("welcome") === "1") return;
     const snapshot = await this.#snapshot(session);
     send(connection, { type: "snapshot", ...snapshot });
     if (snapshot.busy) this.#watch(session);

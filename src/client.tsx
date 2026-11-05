@@ -49,7 +49,6 @@ import "./styles.css";
 
 const OBJECT_KEY = "opencode-harness-object";
 const SESSION_KEY = "opencode-harness-session";
-const ROOT_SESSION = "ses_root";
 const MODEL = "@cf/zai-org/glm-4.7-flash";
 
 const CAPABILITY_PILLS = [
@@ -362,9 +361,9 @@ async function fileToBase64(file: File): Promise<string> {
 
 function App() {
   const [object] = useState(getObject);
-  const [session, setSession] = useState(
-    () => localStorage.getItem(SESSION_KEY) ?? ROOT_SESSION
-  );
+  // Start in a neutral welcome state; do not restore the previous transcript.
+  const [session, setSession] = useState("");
+  const [sessionSelected, setSessionSelected] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [sessionsOpen, setSessionsOpen] = useState(
     () => window.matchMedia("(min-width: 1024px)").matches
@@ -406,8 +405,9 @@ function App() {
     setModelPolicy,
     fail
   } = useOpenCodeSession(object, session, () => {
-    localStorage.setItem(SESSION_KEY, ROOT_SESSION);
-    setSession(ROOT_SESSION);
+    localStorage.removeItem(SESSION_KEY);
+    setSessionSelected(false);
+    setSession("");
   });
 
   const connected = status === "open";
@@ -438,12 +438,14 @@ function App() {
 
   const choose = (next: string) => {
     localStorage.setItem(SESSION_KEY, next);
+    setSessionSelected(true);
+    setSessionsOpen(false);
     setSession(next);
   };
 
   const submit = async (whenBusy: "followUp" | "steer" = "followUp") => {
     const text = prompt.trim();
-    if ((!text && pendingAttachments.length === 0) || !connected) return;
+    if ((!text && pendingAttachments.length === 0) || !connected || !sessionSelected) return;
     const files = [...pendingAttachments];
     setPrompt("");
     setPendingAttachments([]);
@@ -466,7 +468,9 @@ function App() {
   const visible = messages.filter(
     (message) => message.type !== "idle" || message.outcome !== "succeeded"
   );
-  const empty = visible.length === 0 && unseen.length === 0 && !busy;
+  const empty =
+    !sessionSelected ||
+    (visible.length === 0 && unseen.length === 0 && !busy);
   const waiting =
     busy &&
     unseen.length === 0 &&
@@ -494,6 +498,7 @@ function App() {
           ref={fileInputRef}
           type="file"
           multiple
+          disabled={!sessionSelected}
           className="hidden"
           aria-label="Attach files"
           onChange={(event) => {
@@ -537,12 +542,14 @@ function App() {
             }
           }}
           placeholder={
-            busy
-              ? "Queue a follow-up, or steer the running Mizan coding agent..."
-              : "Ask anything, or task Mizan Coding Agent..."
+            !sessionSelected
+              ? "Choose a chat or start New chat to begin..."
+              : busy
+                ? "Queue a follow-up, or steer the running Mizan coding agent..."
+                : "Ask anything, or task Mizan Coding Agent..."
           }
           aria-label="Message Mizan Coding Agent"
-          disabled={!connected}
+          disabled={!connected || !sessionSelected}
           rows={empty ? 3 : 2}
           className="w-full !border-0 !bg-transparent text-sm !text-[#F7F4EC] placeholder:!text-[#C4BAA6]/65 !shadow-none !ring-0 !outline-none focus:!ring-0"
         />
@@ -552,6 +559,7 @@ function App() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={!sessionSelected}
               onClick={() => fileInputRef.current?.click()}
               title="Attach files to this message"
               aria-label="Attach files"
@@ -607,7 +615,7 @@ function App() {
               <button
                 type="submit"
                 aria-label="Send message"
-                disabled={!connected || (prompt.trim() === "" && pendingAttachments.length === 0)}
+                disabled={!connected || !sessionSelected || (prompt.trim() === "" && pendingAttachments.length === 0)}
                 className="mizan-send-btn"
               >
                 <ArrowUpIcon size={16} weight="bold" />
@@ -872,7 +880,7 @@ function App() {
       {/* Main Content Area */}
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Chat">
         {/* Minimal Kimi-Style Top Header */}
-        <header className="shrink-0 px-4 py-3 sm:px-6">
+        <header className="mizan-top-header shrink-0 px-4 py-3 sm:px-6">
           <div className="mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               {!sessionsOpen ? (
@@ -1072,7 +1080,7 @@ function App() {
           </main>
         ) : (
           <>
-            <main className="min-h-0 flex-1 overflow-y-auto">
+            <main className="mizan-chat-transcript min-h-0 flex-1 overflow-y-auto">
               <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
                 {visible.map((message) => (
                   <Message key={message.id} message={message} live={live} />
