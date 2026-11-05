@@ -654,6 +654,14 @@ function App() {
     <div className="mizan-kimi-shell">
       {/* Left Collapsible Sidebar (Kimi Layout + Mizan Tools) */}
       {sessionsOpen ? (
+        <button
+          type="button"
+          aria-label="Close sidebar"
+          className="mizan-sidebar-backdrop"
+          onClick={() => setSessionsOpen(false)}
+        />
+      ) : null}
+      {sessionsOpen ? (
         <aside className="mizan-sidebar shrink-0" aria-label="Mizan Sidebar">
           {/* Sidebar Top Brand & Collapse */}
           <div className="mb-3 flex items-center justify-between px-1">
