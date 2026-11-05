@@ -49,7 +49,6 @@ import "./styles.css";
 
 const OBJECT_KEY = "opencode-harness-object";
 const SESSION_KEY = "opencode-harness-session";
-const ROOT_SESSION = "ses_root";
 const MODEL = "@cf/zai-org/glm-4.7-flash";
 
 const CAPABILITY_PILLS = [
@@ -406,8 +405,9 @@ function App() {
     setModelPolicy,
     fail
   } = useOpenCodeSession(object, session, () => {
-    localStorage.setItem(SESSION_KEY, ROOT_SESSION);
-    setSession(ROOT_SESSION);
+    localStorage.removeItem(SESSION_KEY);
+    setSessionSelected(false);
+    setSession("");
   });
 
   const connected = status === "open";
@@ -541,9 +541,11 @@ function App() {
             }
           }}
           placeholder={
-            busy
-              ? "Queue a follow-up, or steer the running Mizan coding agent..."
-              : "Ask anything, or task Mizan Coding Agent..."
+            !sessionSelected
+              ? "Choose a chat or start New chat to begin..."
+              : busy
+                ? "Queue a follow-up, or steer the running Mizan coding agent..."
+                : "Ask anything, or task Mizan Coding Agent..."
           }
           aria-label="Message Mizan Coding Agent"
           disabled={!connected || !sessionSelected}
