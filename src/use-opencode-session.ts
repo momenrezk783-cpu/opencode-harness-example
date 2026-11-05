@@ -311,5 +311,5 @@ export function useOpenCodeSession(
     }));
   }, []);
 
-  return { ...state, submit, abort, create, setModelPolicy, fail };
+  return { ...state, submit, abort, create, setModelPolicy, manageMcp, fail };
 }
