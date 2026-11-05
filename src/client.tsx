@@ -445,7 +445,7 @@ function App() {
 
   const submit = async (whenBusy: "followUp" | "steer" = "followUp") => {
     const text = prompt.trim();
-    if ((!text && pendingAttachments.length === 0) || !connected) return;
+    if ((!text && pendingAttachments.length === 0) || !connected || !sessionSelected) return;
     const files = [...pendingAttachments];
     setPrompt("");
     setPendingAttachments([]);
@@ -498,6 +498,7 @@ function App() {
           ref={fileInputRef}
           type="file"
           multiple
+          disabled={!sessionSelected}
           className="hidden"
           aria-label="Attach files"
           onChange={(event) => {
@@ -558,6 +559,7 @@ function App() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={!sessionSelected}
               onClick={() => fileInputRef.current?.click()}
               title="Attach files to this message"
               aria-label="Attach files"
@@ -613,7 +615,7 @@ function App() {
               <button
                 type="submit"
                 aria-label="Send message"
-                disabled={!connected || (prompt.trim() === "" && pendingAttachments.length === 0)}
+                disabled={!connected || !sessionSelected || (prompt.trim() === "" && pendingAttachments.length === 0)}
                 className="mizan-send-btn"
               >
                 <ArrowUpIcon size={16} weight="bold" />
