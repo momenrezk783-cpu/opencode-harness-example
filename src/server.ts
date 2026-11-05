@@ -161,6 +161,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
 
   /** Host startup, after the harness has opened OpenCode. */
   async onStart(): Promise<void> {
+    await this.workspace.fs.mkdir("/workspace", { recursive: true });
     await this.#getModelRouterState();
     await this.sockets.reattach();
   }
