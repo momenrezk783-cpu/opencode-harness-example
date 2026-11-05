@@ -48,6 +48,17 @@ function normalizeWorkspacePath(value: string): string {
   return "/" + segments.join("/");
 }
 
+function sanitizeAttachmentName(value: string): string {
+  if (value.length > 255 || value.includes("\0")) {
+    throw new Error("Attachment filenames must be 255 characters or fewer");
+  }
+  return value
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/^\.+/, "")
+    .slice(0, 96) || "attachment";
+}
+
 function decodeAttachment(value: string): Uint8Array {
   if (
     typeof value !== "string" ||
@@ -286,6 +297,7 @@ export class OpenCodeSessionSockets {
           throw new Error("Workspace file storage is unavailable");
         }
         let totalAttachmentBytes = 0;
+        const decodedAttachments: Array<{ name: string; bytes: Uint8Array }> = [];
         const uploaded: Array<{ name: string; path: string; size: number }> = [];
         for (const attachment of attachments) {
           if (!attachment || typeof attachment.name !== "string" || typeof attachment.contentBase64 !== "string") {
@@ -296,7 +308,10 @@ export class OpenCodeSessionSockets {
           if (totalAttachmentBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
             throw new Error("Total attachments are limited to 4 MiB per message");
           }
-          const saved = await this.#workspace!.upload(attachment.name, bytes);
+          decodedAttachments.push({ name: sanitizeAttachmentName(attachment.name), bytes });
+        }
+        for (const attachment of decodedAttachments) {
+          const saved = await this.#workspace!.upload(attachment.name, attachment.bytes);
           uploaded.push({ name: attachment.name, ...saved });
         }
         const attachmentContext = uploaded.length
