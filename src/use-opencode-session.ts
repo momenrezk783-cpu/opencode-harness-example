@@ -143,7 +143,7 @@ export function useOpenCodeSession(
   const agent = useAgent({
     agent: "open-code-agent",
     name: object,
-    query: { session },
+    query: session ? { session } : { session: "", welcome: "1" },
     onOpen: () => setState((current) => ({ ...current, status: "open" })),
     onClose: () => setState((current) => ({ ...current, status: "closed" })),
     onMessage: (event) => {
