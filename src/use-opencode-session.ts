@@ -71,6 +71,7 @@ type State = {
   readonly pending: readonly OpenCodePendingOperation[];
   readonly sessions: readonly OpenCodeSessionInfo[];
   readonly modelRouter: ModelRouterState | undefined;
+  readonly mcpServers: readonly { name: string; url: string; enabled: boolean; status?: string }[];
   /** Live deltas by assistant message id, until a snapshot catches up. */
   readonly live: Readonly<Record<string, LiveText>>;
   readonly error: string | undefined;
@@ -83,6 +84,7 @@ const INITIAL_STATE: State = {
   pending: [],
   sessions: [],
   modelRouter: undefined,
+  mcpServers: [],
   live: {},
   error: undefined
 };
@@ -148,6 +150,9 @@ export function useOpenCodeSession(
       switch (message.type) {
         case "sessions":
           setState((current) => ({ ...current, sessions: message.sessions }));
+          return;
+        case "mcp_state":
+          setState((current) => ({ ...current, mcpServers: message.servers }));
           return;
         case "model_router":
           setState((current) => ({
@@ -231,6 +236,12 @@ export function useOpenCodeSession(
     [send]
   );
 
+  const manageMcp = useCallback(
+    (message: Extract<ClientMessage, { type: "mcp_list" | "mcp_add" | "mcp_set_enabled" | "mcp_remove" }>) =>
+      send({ ...message, id: crypto.randomUUID() }),
+    [send]
+  );
+
   const abort = useCallback(
     () => send({ type: "abort", id: crypto.randomUUID() }),
     [send]
@@ -300,5 +311,5 @@ export function useOpenCodeSession(
     }));
   }, []);
 
-  return { ...state, submit, abort, create, setModelPolicy, fail };
+  return { ...state, submit, abort, create, setModelPolicy, manageMcp, fail };
 }

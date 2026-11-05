@@ -29,6 +29,10 @@ export type ClientMessage =
   | { readonly type: "abort"; readonly id?: string }
   | { readonly type: "create"; readonly id?: string }
   | { readonly type: "resync"; readonly id?: string }
+  | { readonly type: "mcp_list"; readonly id?: string }
+  | { readonly type: "mcp_add"; readonly id?: string; readonly name: string; readonly url: string }
+  | { readonly type: "mcp_set_enabled"; readonly id?: string; readonly name: string; readonly enabled: boolean }
+  | { readonly type: "mcp_remove"; readonly id?: string; readonly name: string }
   | {
       readonly type: "set_model_policy";
       readonly id?: string;
@@ -60,6 +64,7 @@ export type ServerMessage =
       readonly sessions: readonly OpenCodeSessionInfo[];
     }
   | ({ readonly type: "model_router" } & ModelRouterState)
+  | { readonly type: "mcp_state"; readonly servers: readonly { name: string; url: string; enabled: boolean; status?: string }[] }
   /** Replaces the client's state for the session. */
   | ({ readonly type: "snapshot" } & SessionSnapshot)
   /** The session's events from `session.events()`, live deltas included. */
