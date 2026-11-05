@@ -1,26 +1,29 @@
 import {
   Badge,
-  Button,
-  Empty,
   InputArea,
-  PoweredByCloudflare,
-  Surface,
-  Text
+  PoweredByCloudflare
 } from "@cloudflare/kumo";
 import {
+  ArrowUp as ArrowUpIcon,
   BrainIcon,
   CheckCircleIcon,
   CodeIcon,
   FilePlusIcon,
+  FolderOpen as FolderOpenIcon,
   GearIcon,
   GitBranchIcon,
-  InfoIcon,
+  Lightning as LightningIcon,
   ListBullets as ListIcon,
   Moon as MoonIcon,
-  PaperPlaneRight as PaperPlaneRightIcon,
+  Plugs as PlugsIcon,
   Plus as PlusIcon,
+  Scales as ScalesIcon,
+  ShieldCheck as ShieldCheckIcon,
+  SlidersHorizontal as SlidersIcon,
+  Sparkle as SparkleIcon,
   Stop as StopIcon,
   Sun as SunIcon,
+  TerminalWindow as TerminalIcon,
   XCircle as XCircleIcon
 } from "@phosphor-icons/react";
 import { code } from "@streamdown/code";
@@ -42,30 +45,42 @@ const SESSION_KEY = "opencode-harness-session";
 const ROOT_SESSION = "ses_root";
 const MODEL = "@cf/zai-org/glm-4.7-flash";
 
-const SUGGESTIONS = [
+const CAPABILITY_PILLS = [
   {
-    icon: <GearIcon size={15} />,
+    icon: <GearIcon size={14} weight="duotone" />,
     label: "Analyze Workers",
     value:
       "Use cloudflare_list_workers and cloudflare_analyze_worker to check all Cloudflare Workers in the account and suggest improvements without making any edits."
   },
   {
-    icon: <FilePlusIcon size={15} />,
-    label: "Write a file",
+    icon: <GitBranchIcon size={14} weight="duotone" />,
+    label: "GitHub Repo & PRs",
     value:
-      "Propose writing a haiku about Durable Objects to /workspace/haiku.txt and ask for my permission first."
+      "Inspect the repository structure and recent commits using github_list_files and github_get_diff, then summarize the current branch status."
   },
   {
-    icon: <CodeIcon size={15} />,
-    label: "Inspect workspace",
+    icon: <CodeIcon size={14} weight="duotone" />,
+    label: "Inspect Workspace",
     value:
       "Use exec to run JavaScript that lists /workspace and returns the size of each file."
   },
   {
-    icon: <GitBranchIcon size={15} />,
-    label: "Clone a repo",
+    icon: <TerminalIcon size={14} weight="duotone" />,
+    label: "Linux Sandbox",
     value:
-      "Clone https://github.com/octocat/Hello-World into /workspace/hello, then show its git log."
+      "Propose running a diagnostic check inside MizanDevSandbox and ask for my confirmation first."
+  },
+  {
+    icon: <FilePlusIcon size={14} weight="duotone" />,
+    label: "Write File",
+    value:
+      "Propose writing a configuration summary to /workspace/mizan-status.md and ask for my permission first."
+  },
+  {
+    icon: <ShieldCheckIcon size={14} weight="duotone" />,
+    label: "Safe Frame Audit",
+    value:
+      "Inspect all Worker bindings and secrets configuration in Safe Frame Read-Only mode and report any security recommendations."
   }
 ] satisfies Array<{ icon: ReactNode; label: string; value: string }>;
 
@@ -82,9 +97,20 @@ function getObject(): string {
   return created;
 }
 
+function MizanBrandMark({ size = 22 }: { size?: number }) {
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-lg border border-[#C8A36A]/35 bg-[#082840] p-1.5 text-[#C8A36A] shadow-sm"
+      aria-hidden="true"
+    >
+      <ScalesIcon size={size} weight="duotone" />
+    </span>
+  );
+}
+
 function ModeToggle() {
   const [mode, setMode] = useState(
-    () => localStorage.getItem("theme") ?? "light"
+    () => localStorage.getItem("theme") ?? "dark"
   );
 
   useEffect(() => {
@@ -94,19 +120,20 @@ function ModeToggle() {
   }, [mode]);
 
   return (
-    <Button
-      variant="ghost"
-      shape="square"
+    <button
+      type="button"
       aria-label="Toggle theme"
       onClick={() => setMode((value) => (value === "light" ? "dark" : "light"))}
-      icon={mode === "light" ? <MoonIcon size={16} /> : <SunIcon size={16} />}
-    />
+      className="inline-flex size-8 items-center justify-center rounded-lg border border-[#C8A36A]/20 bg-[#082840]/60 text-[#C4BAA6] transition hover:border-[#C8A36A]/50 hover:text-[#F7F4EC]"
+    >
+      {mode === "light" ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+    </button>
   );
 }
 
 function Block({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-48 overflow-auto rounded-lg bg-kumo-elevated p-2.5 text-xs leading-5 whitespace-pre-wrap break-words">
+    <pre className="max-h-52 overflow-auto rounded-lg border border-[#C8A36A]/20 bg-[#07111A]/90 p-3 font-mono text-xs leading-5 text-[#F7F4EC] whitespace-pre-wrap break-words">
       {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
     </pre>
   );
@@ -128,35 +155,37 @@ function ToolCard({ part }: { part: ToolPart }) {
   const failed = status === "error";
   const done = status === "completed";
   return (
-    <details className="rounded-xl border border-kumo-line bg-kumo-base">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5">
+    <details className="rounded-xl border border-[#C8A36A]/25 bg-[#082840]/45 backdrop-blur-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3.5 py-2.5">
         {failed ? (
-          <XCircleIcon size={14} className="text-kumo-danger" />
+          <XCircleIcon size={15} className="text-red-400" />
         ) : done ? (
-          <CheckCircleIcon size={14} className="text-kumo-success" />
+          <CheckCircleIcon size={15} className="text-[#C8A36A]" />
         ) : (
-          <GearIcon size={14} className="animate-spin text-kumo-inactive" />
+          <GearIcon size={15} className="animate-spin text-[#C8A36A]" />
         )}
-        <span className="min-w-0 flex-1 truncate text-xs">
-          <span className="font-semibold">{part.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-[#F7F4EC]">
+          <span className="font-mono font-semibold text-[#C8A36A]">
+            {part.name}
+          </span>
           {output ? (
-            <span className="ml-2 text-kumo-subtle">{output}</span>
+            <span className="ml-2 text-[#C4BAA6]">{output}</span>
           ) : null}
         </span>
         <Badge variant={failed ? "destructive" : "secondary"}>
           {failed ? "Failed" : done ? "Done" : "Running"}
         </Badge>
       </summary>
-      <div className="space-y-3 border-t border-kumo-line px-3 py-3">
+      <div className="space-y-3 border-t border-[#C8A36A]/15 px-3.5 py-3">
         <div>
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-kumo-inactive">
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
             Input
           </p>
           <Block value={part.state.input} />
         </div>
         {output ? (
           <div>
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-kumo-inactive">
+            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
               Output
             </p>
             <Block value={output} />
@@ -173,7 +202,7 @@ function ToolCard({ part }: { part: ToolPart }) {
 function Markdown({ text }: { text: string }) {
   return (
     <Streamdown
-      className="sd-theme text-sm leading-6"
+      className="sd-theme text-sm leading-6 text-[#F7F4EC]"
       plugins={{ code }}
       controls={false}
     >
@@ -185,13 +214,13 @@ function Markdown({ text }: { text: string }) {
 function Reasoning({ text, open = false }: { text: string; open?: boolean }) {
   return (
     <details
-      className="rounded-xl border border-kumo-line px-3 py-2"
+      className="rounded-xl border border-[#C8A36A]/20 bg-[#082840]/30 px-3.5 py-2"
       open={open}
     >
-      <summary className="cursor-pointer list-none text-xs font-semibold text-kumo-subtle">
+      <summary className="cursor-pointer list-none text-xs font-semibold text-[#C8A36A]">
         Thinking
       </summary>
-      <p className="mt-2 whitespace-pre-wrap text-xs italic leading-5 text-kumo-subtle">
+      <p className="mt-2 whitespace-pre-wrap text-xs italic leading-5 text-[#C4BAA6]">
         {text}
       </p>
     </details>
@@ -200,8 +229,8 @@ function Reasoning({ text, open = false }: { text: string; open?: boolean }) {
 
 function Avatar() {
   return (
-    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-kumo-brand text-white">
-      <BrainIcon size={17} weight="bold" />
+    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-[#C8A36A]/40 bg-[#082840] text-[#C8A36A] shadow-sm">
+      <ScalesIcon size={17} weight="duotone" />
     </div>
   );
 }
@@ -214,8 +243,6 @@ function AssistantMessage({
   live: LiveText | undefined;
 }) {
   const streaming = message.time.completed === undefined;
-  // A finished answer with nothing but reasoning: show it, or the turn
-  // looks empty.
   const onlyReasoning =
     !streaming &&
     !message.content.some(
@@ -245,7 +272,6 @@ function AssistantMessage({
               return <ToolCard key={key} part={part} />;
           }
         })}
-        {/* Parts still streaming that the snapshot does not have yet. */}
         {reasonings
           .slice(ordinals.reasoning)
           .map((text, index) =>
@@ -262,7 +288,7 @@ function AssistantMessage({
         {message.error ? (
           <div
             role="alert"
-            className="rounded-xl bg-kumo-danger/10 px-4 py-3 text-sm text-kumo-danger"
+            className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
           >
             {message.error.message}
           </div>
@@ -283,7 +309,7 @@ function Message({
     case "user":
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-kumo-contrast px-4 py-2.5 text-sm leading-relaxed text-kumo-inverse">
+          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-[#C8A36A]/35 bg-[#082840] px-4 py-2.5 text-sm leading-relaxed text-[#F7F4EC] shadow-md">
             {message.text}
           </div>
         </div>
@@ -292,13 +318,13 @@ function Message({
       return <AssistantMessage message={message} live={live[message.id]} />;
     case "synthetic":
       return (
-        <p className="text-center text-xs text-kumo-inactive">
+        <p className="text-center text-xs text-[#C4BAA6]">
           {message.description ?? message.text}
         </p>
       );
     case "compaction":
       return (
-        <p className="text-center text-xs text-kumo-inactive">
+        <p className="text-center text-xs text-[#C4BAA6]">
           {message.status === "running"
             ? "Summarizing earlier messages…"
             : message.status === "failed"
@@ -308,7 +334,7 @@ function Message({
       );
     case "idle":
       return message.outcome === "succeeded" ? null : (
-        <p className="text-center text-xs text-kumo-inactive">
+        <p className="text-center text-xs text-[#C4BAA6]">
           Run {message.outcome}
         </p>
       );
@@ -324,10 +350,11 @@ function App() {
   );
   const [prompt, setPrompt] = useState("");
   const [sessionsOpen, setSessionsOpen] = useState(
-    () => window.matchMedia("(min-width: 1100px)").matches
+    () => window.matchMedia("(min-width: 1024px)").matches
   );
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+
   const {
     status,
     messages,
@@ -343,8 +370,6 @@ function App() {
     setModelPolicy,
     fail
   } = useOpenCodeSession(object, session, () => {
-    // A session this object does not have, such as one from an old
-    // deployment: fall back to the root session.
     localStorage.setItem(SESSION_KEY, ROOT_SESSION);
     setSession(ROOT_SESSION);
   });
@@ -356,6 +381,7 @@ function App() {
   const connected = status === "open";
   const queued = pending.filter((operation) => operation.status === "queued");
   const activeModelId = modelRouter?.activeModel.id ?? MODEL;
+  const activeModelShort = activeModelId.split("/").at(-1) ?? "glm-4.7-flash";
   const routerConfig = modelRouter?.config;
   const availableModels =
     routerConfig?.providers
@@ -369,7 +395,6 @@ function App() {
     setSession(next);
   };
 
-  /** While a run is going, Enter queues a follow-up and Steer joins the run. */
   const submit = (whenBusy: "followUp" | "steer" = "followUp") => {
     const text = prompt.trim();
     if (!text || !connected) return;
@@ -377,7 +402,6 @@ function App() {
     submitPrompt(text, whenBusy);
   };
 
-  // Live text for an assistant message no snapshot has yet.
   const unseen = Object.entries(live).filter(
     ([id]) => !messages.some((message) => message.id === id)
   );
@@ -393,111 +417,346 @@ function App() {
         message.type === "assistant" && message.time.completed === undefined
     );
 
-  return (
-    <div
-      className={`grid h-dvh overflow-hidden bg-kumo-elevated text-kumo-default ${
-        sessionsOpen
-          ? "lg:grid-cols-[minmax(220px,18vw)_minmax(520px,1fr)]"
-          : "grid-cols-1"
-      }`}
+  /** Shared Kimi-style Composer Box */
+  const renderComposer = () => (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      className="w-full"
     >
-      {sessionsOpen ? (
-        <aside
-          className="flex min-h-0 flex-col border-r border-kumo-line bg-kumo-base"
-          aria-label="Sessions"
-        >
-          <div className="flex h-[68px] shrink-0 items-center justify-between gap-2 border-b border-kumo-line px-4">
-            <span className="text-sm font-semibold">Sessions</span>
-            <Button
-              variant="ghost"
-              shape="square"
-              aria-label="New session"
-              disabled={!connected}
-              onClick={() => {
-                create().then(choose, fail);
-              }}
-              icon={<PlusIcon size={16} />}
-            />
+      <div className="mizan-prompt-box">
+        <InputArea
+          value={prompt}
+          onValueChange={setPrompt}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+          placeholder={
+            busy
+              ? "Queue a follow-up, or steer the running Mizan coding agent..."
+              : "Ask anything, or task Mizan Coding Agent..."
+          }
+          aria-label="Message Mizan Coding Agent"
+          disabled={!connected}
+          rows={empty ? 3 : 2}
+          className="w-full !border-0 !bg-transparent text-sm !text-[#F7F4EC] placeholder:!text-[#C4BAA6]/65 !shadow-none !ring-0 !outline-none focus:!ring-0"
+        />
+
+        {/* Composer Bottom Toolbar (Kimi Layout: Left "+", Model/Action right) */}
+        <div className="mt-2 flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "Use exec to list all files in /workspace and inspect the project layout."
+                )
+              }
+              title="Quick workspace action"
+              className="inline-flex size-7 items-center justify-center rounded-full border border-[#C8A36A]/30 bg-[#082840]/70 text-[#C8A36A] transition hover:border-[#C8A36A] hover:bg-[#C8A36A]/15"
+            >
+              <SparkleIcon size={14} weight="fill" />
+            </button>
           </div>
-          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-            {sessions.map((info) => (
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModelSettingsOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#C8A36A]/25 bg-[#07111A]/70 px-2.5 py-1 text-xs font-medium text-[#C4BAA6] transition hover:border-[#C8A36A]/60 hover:text-[#F7F4EC]"
+              title="Configure Model Router"
+            >
+              <LightningIcon size={12} weight="fill" className="text-[#C8A36A]" />
+              <span>{activeModelShort}</span>
+            </button>
+
+            {busy ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={prompt.trim() === ""}
+                  onClick={() => submit("steer")}
+                  className="rounded-full border border-[#C8A36A]/40 bg-[#082840] px-3 py-1 text-xs font-medium text-[#F7F4EC] disabled:opacity-40"
+                >
+                  Steer
+                </button>
+                <button
+                  type="button"
+                  aria-label="Stop"
+                  onClick={abort}
+                  className="mizan-send-btn !bg-red-500/90 !text-white"
+                >
+                  <StopIcon size={15} weight="fill" />
+                </button>
+              </div>
+            ) : (
               <button
-                type="button"
-                key={info.id}
-                onClick={() => choose(info.id)}
-                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs ${
-                  info.id === session
-                    ? "bg-kumo-elevated font-semibold"
-                    : "hover:bg-kumo-elevated"
-                }`}
+                type="submit"
+                aria-label="Send message"
+                disabled={!connected || prompt.trim() === ""}
+                className="mizan-send-btn"
               >
-                {info.busy ? (
-                  <GearIcon size={12} className="animate-spin" />
-                ) : (
-                  <span className="size-3" />
-                )}
-                <span className="truncate">
-                  {info.title ??
-                    (info.id === ROOT_SESSION ? "root" : info.id.slice(-10))}
-                </span>
-                {info.parent ? (
-                  <span className="text-kumo-inactive">fork</span>
-                ) : null}
+                <ArrowUpIcon size={16} weight="bold" />
               </button>
-            ))}
-          </nav>
+            )}
+          </div>
+        </div>
+
+        {/* Sub-bar inside composer: Choose workspace / Plugins (Kimi pattern) */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#C8A36A]/15 pt-2 text-xs text-[#C4BAA6]">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "Read the workspace directory /workspace and show active repository status."
+                )
+              }
+              className="inline-flex items-center gap-1.5 transition hover:text-[#F7F4EC]"
+            >
+              <FolderOpenIcon size={14} className="text-[#C8A36A]" />
+              <span>Choose workspace</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModelSettingsOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 transition hover:text-[#F7F4EC]"
+            >
+              <PlugsIcon size={14} className="text-[#C8A36A]" />
+              <span>Plugins & Router</span>
+            </button>
+          </div>
+          <span className="font-mono text-[11px] text-[#C4BAA6]/75">
+            Safe Frame · Durable Object
+          </span>
+        </div>
+      </div>
+    </form>
+  );
+
+  return (
+    <div className="mizan-kimi-shell">
+      {/* Left Collapsible Sidebar (Kimi Layout + Mizan Tools) */}
+      {sessionsOpen ? (
+        <aside className="mizan-sidebar shrink-0" aria-label="Mizan Sidebar">
+          {/* Sidebar Top Brand & Collapse */}
+          <div className="mb-3 flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <MizanBrandMark size={18} />
+              <div className="leading-tight">
+                <span className="block font-serif text-sm font-semibold tracking-wider text-[#F7F4EC]">
+                  MIZAN
+                </span>
+                <span className="block text-[10px] text-[#C8A36A]">
+                  Coding Agent
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSessionsOpen(false)}
+              aria-label="Collapse sidebar"
+              className="inline-flex size-7 items-center justify-center rounded-lg text-[#C4BAA6] hover:bg-[#082840] hover:text-[#F7F4EC]"
+            >
+              <ListIcon size={16} />
+            </button>
+          </div>
+
+          {/* New Chat Button with Ctrl K badge */}
+          <button
+            type="button"
+            disabled={!connected}
+            onClick={() => {
+              create().then(choose, fail);
+            }}
+            className="mizan-sidebar-new-chat mb-3"
+          >
+            <span className="inline-flex items-center gap-2">
+              <PlusIcon size={15} weight="bold" className="text-[#C8A36A]" />
+              <span>New chat</span>
+            </span>
+            <kbd className="rounded border border-[#C8A36A]/30 bg-[#07111A]/60 px-1.5 py-0.5 font-mono text-[10px] text-[#C4BAA6]">
+              Ctrl K
+            </kbd>
+          </button>
+
+          {/* Kimi-Style Tool Navigation adapted to Mizan Actual Capabilities */}
+          <div className="space-y-0.5 border-b border-[#C8A36A]/15 pb-3">
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "Use cloudflare_list_workers and cloudflare_analyze_worker to inspect all Mizan Cloudflare Workers."
+                )
+              }
+              className="mizan-sidebar-nav-item w-full text-left"
+            >
+              <BrainIcon size={15} className="text-[#C8A36A]" />
+              <span>My Mizan Agent</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModelSettingsOpen((open) => !open)}
+              className="mizan-sidebar-nav-item w-full text-left"
+            >
+              <PlugsIcon size={15} className="text-[#C8A36A]" />
+              <span>Plugins & Router</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "Inspect GitHub repository files and recent Pull Requests using github_list_files."
+                )
+              }
+              className="mizan-sidebar-nav-item w-full text-left"
+            >
+              <GitBranchIcon size={15} className="text-[#C8A36A]" />
+              <span>GitHub & PRs</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "Check MizanDevSandbox container readiness and workspace files."
+                )
+              }
+              className="mizan-sidebar-nav-item w-full justify-between text-left"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <TerminalIcon size={15} className="text-[#C8A36A]" />
+                <span>Linux Sandbox</span>
+              </span>
+              <span className="rounded bg-[#C8A36A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8A36A]">
+                DO
+              </span>
+            </button>
+          </div>
+
+          {/* Workspace Section */}
+          <div className="mt-3 border-b border-[#C8A36A]/15 pb-3">
+            <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">
+              Workspace
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                setPrompt(
+                  "List all files inside /workspace and show current git status."
+                )
+              }
+              className="mizan-sidebar-nav-item w-full text-left"
+            >
+              <FolderOpenIcon size={15} className="text-[#C8A36A]" />
+              <span className="truncate">/workspace</span>
+            </button>
+          </div>
+
+          {/* Chats / Sessions History */}
+          <div className="mt-3 flex min-h-0 flex-1 flex-col">
+            <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">
+              Chats
+            </p>
+            <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+              {sessions.map((info) => (
+                <button
+                  type="button"
+                  key={info.id}
+                  onClick={() => choose(info.id)}
+                  data-active={info.id === session}
+                  className="mizan-sidebar-nav-item w-full text-left text-xs"
+                >
+                  {info.busy ? (
+                    <GearIcon
+                      size={13}
+                      className=" shrink-0 animate-spin text-[#C8A36A]"
+                    />
+                  ) : (
+                    <span className="size-2 shrink-0 rounded-full bg-[#C8A36A]/50" />
+                  )}
+                  <span className="flex-1 truncate">
+                    {info.title ??
+                      (info.id === ROOT_SESSION ? "Main Session" : info.id.slice(-10))}
+                  </span>
+                  {info.parent ? (
+                    <span className="text-[10px] text-[#C8A36A]">fork</span>
+                  ) : null}
+                </button>
+              ))}
+            </nav>
+          </div>
         </aside>
       ) : null}
 
-      <section className="flex min-h-0 min-w-0 flex-col" aria-label="Chat">
-        <header className="shrink-0 border-b border-kumo-line bg-kumo-base">
-          <div className="mx-auto flex h-[68px] max-w-3xl items-center justify-between gap-3 px-5">
-            <div className="flex min-w-0 items-center gap-3">
-              <Button
-                variant="ghost"
-                shape="square"
-                aria-label="Sessions"
-                aria-expanded={sessionsOpen}
-                onClick={() => setSessionsOpen((open) => !open)}
-                icon={<ListIcon size={16} />}
-              />
-              <div className="min-w-0">
-                <h1 className="truncate text-base font-semibold">
-                  OpenCode harness
-                </h1>
-                <p className="truncate text-xs text-kumo-subtle">
-                  Session <code>{session}</code>
-                </p>
+      {/* Main Content Area */}
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Chat">
+        {/* Minimal Kimi-Style Top Header */}
+        <header className="shrink-0 px-4 py-3 sm:px-6">
+          <div className="mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {!sessionsOpen ? (
+                <button
+                  type="button"
+                  aria-label="Open sidebar"
+                  onClick={() => setSessionsOpen(true)}
+                  className="inline-flex size-8 items-center justify-center rounded-lg border border-[#C8A36A]/25 bg-[#082840]/60 text-[#F7F4EC] transition hover:border-[#C8A36A]"
+                >
+                  <ListIcon size={16} />
+                </button>
+              ) : null}
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-[#C4BAA6]">
+                  Session: <strong className="text-[#F7F4EC]">{session}</strong>
+                </span>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setModelSettingsOpen((open) => !open)}
-                className="cursor-pointer rounded-md"
-                aria-expanded={modelSettingsOpen}
-                aria-label="Model router settings"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8A36A]/30 bg-[#082840]/70 px-3 py-1.5 text-xs font-medium text-[#F7F4EC] transition hover:border-[#C8A36A]"
               >
-                <Badge variant="secondary" className="hidden sm:inline-flex">
-                  {activeModelId.split("/").at(-1)}
-                </Badge>
+                <SlidersIcon size={14} className="text-[#C8A36A]" />
+                <span className="hidden sm:inline">Router:</span>
+                <span className="text-[#C8A36A]">{activeModelShort}</span>
               </button>
-              <Badge variant={connected ? "success" : "secondary"}>
+
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                  connected
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : "border-[#C8A36A]/30 bg-[#082840]/50 text-[#C4BAA6]"
+                }`}
+              >
+                <span
+                  className={`size-1.5 rounded-full ${
+                    connected ? "bg-emerald-400" : "bg-[#C8A36A]"
+                  }`}
+                />
                 {connected
                   ? "Live"
                   : status === "connecting"
                     ? "Connecting"
                     : "Reconnecting"}
-              </Badge>
+              </span>
+
               <ModeToggle />
             </div>
           </div>
+
+          {/* Collapsible Model Router Drawer */}
           {modelSettingsOpen && routerConfig ? (
-            <div className="border-t border-kumo-line bg-kumo-elevated px-5 py-3">
-              <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="mx-auto mt-3 max-w-3xl rounded-xl border border-[#C8A36A]/30 bg-[#082840]/85 p-3.5 backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-1.5">
-                    <span className="font-semibold text-kumo-subtle">Policy</span>
+                    <span className="font-semibold text-[#C8A36A]">Policy</span>
                     <select
                       aria-label="Model selection policy"
                       value={routerConfig.policy}
@@ -507,7 +766,7 @@ function App() {
                           policy: event.target.value as ModelSelectionPolicy
                         })
                       }
-                      className="rounded-md border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
+                      className="rounded-lg border border-[#C8A36A]/30 bg-[#07111A] px-2.5 py-1 text-xs text-[#F7F4EC]"
                     >
                       <option value="free-first">Free First</option>
                       <option value="best-available-free">Best Available Free</option>
@@ -515,7 +774,7 @@ function App() {
                     </select>
                   </label>
                   <label className="flex items-center gap-1.5">
-                    <span className="font-semibold text-kumo-subtle">Model</span>
+                    <span className="font-semibold text-[#C8A36A]">Model</span>
                     <select
                       aria-label="Selected model"
                       value={`${routerConfig.selected.providerId}::${routerConfig.selected.modelId}`}
@@ -529,7 +788,7 @@ function App() {
                           selected: { providerId, modelId }
                         });
                       }}
-                      className="rounded-md border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
+                      className="rounded-lg border border-[#C8A36A]/30 bg-[#07111A] px-2.5 py-1 text-xs text-[#F7F4EC]"
                     >
                       {availableModels.map(({ providerId, model }) => (
                         <option
@@ -542,7 +801,7 @@ function App() {
                     </select>
                   </label>
                 </div>
-                <label className="flex cursor-pointer items-center gap-1.5">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[#C4BAA6]">
                   <input
                     type="checkbox"
                     checked={routerConfig.paidModelsApproved}
@@ -552,185 +811,123 @@ function App() {
                         paidModelsApproved: event.target.checked
                       })
                     }
+                    className="accent-[#C8A36A]"
                   />
-                  <span className="text-kumo-subtle">Approve paid models</span>
+                  <span>Approve paid models</span>
                 </label>
               </div>
             </div>
           ) : null}
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
-            <Surface className="rounded-xl p-4 ring ring-kumo-line">
-              <div className="flex gap-3">
-                <InfoIcon
-                  size={20}
-                  weight="bold"
-                  className="mt-0.5 shrink-0 text-kumo-accent"
+        {/* Main Body: Either Centered Kimi Hero (when empty) OR Active Chat Stream */}
+        {empty ? (
+          <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12">
+            <div className="w-full max-w-3xl">
+              {/* Centered Brand Title (KIMI style -> MIZAN) */}
+              <div className="mizan-hero-wordmark">
+                <ScalesIcon
+                  size={40}
+                  weight="duotone"
+                  className="mizan-scale-accent"
                 />
-                <div>
-                  <Text size="sm" bold>
-                    OpenCode in a Durable Object
-                  </Text>
-                  <span className="mt-1 block">
-                    <Text size="xs" variant="secondary">
-                      OpenCode v2 runs inside this Durable Object with
-                      OpenCodeHarness, on Workers AI through the AI binding.
-                      Sessions keep running when you close the tab, and a run
-                      cut off by an eviction resumes on its own. Queue a
-                      follow-up or steer while a run is going, and open more
-                      sessions from the sidebar.
-                    </Text>
-                  </span>
-                </div>
+                <span>MIZAN</span>
               </div>
-            </Surface>
 
-            {empty ? (
-              <div className="py-10 sm:py-16">
-                <Empty
-                  icon={<BrainIcon size={32} />}
-                  title="OpenCode, in a Durable Object"
-                  description="Sessions survive eviction; text and tool calls stream in as they happen."
-                />
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
-                  {SUGGESTIONS.map((suggestion) => (
-                    <Button
-                      key={suggestion.label}
-                      variant="secondary"
-                      size="sm"
-                      icon={suggestion.icon}
-                      disabled={!connected}
-                      onClick={() => setPrompt(suggestion.value)}
-                    >
-                      {suggestion.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+              {/* Centered Prompt Box */}
+              {renderComposer()}
 
-            {visible.map((message) => (
-              <Message key={message.id} message={message} live={live} />
-            ))}
-
-            {unseen.map(([id, text]) => (
-              <div key={id} className="flex items-start gap-3">
-                <Avatar />
-                <div className="min-w-0 flex-1 space-y-3">
-                  {partTexts(text, undefined, "reasoning").map((part, index) =>
-                    part ? <Reasoning key={`r-${index}`} text={part} /> : null
-                  )}
-                  {partTexts(text, undefined, "text").map((part, index) =>
-                    part ? <Markdown key={`t-${index}`} text={part} /> : null
-                  )}
-                  <span className="streaming-cursor" />
-                </div>
-              </div>
-            ))}
-
-            {waiting ? (
-              <div className="flex items-start gap-3">
-                <Avatar />
-                <Surface className="rounded-xl px-4 py-3 ring ring-kumo-line">
-                  <div className="flex items-center gap-2 text-sm text-kumo-subtle">
-                    <GearIcon size={15} className="animate-spin" />
-                    Waiting for the model
-                  </div>
-                </Surface>
-              </div>
-            ) : null}
-
-            {queued.length > 0 ? (
-              <p className="ml-11 text-xs text-kumo-subtle">
-                {queued.length} queued behind this run
-              </p>
-            ) : null}
-
-            {error ? (
-              <div
-                role="alert"
-                className="rounded-xl bg-kumo-danger/10 px-4 py-3 text-sm text-kumo-danger"
-              >
-                {error}
-              </div>
-            ) : null}
-
-            <div ref={endRef} />
-          </div>
-        </main>
-
-        <div className="shrink-0 border-t border-kumo-line bg-kumo-base">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
-            }}
-            className="mx-auto max-w-3xl px-5 pt-4"
-          >
-            <div className="flex items-end gap-3 rounded-xl border border-kumo-line bg-kumo-base p-3 shadow-sm transition-shadow focus-within:border-transparent focus-within:ring-2 focus-within:ring-kumo-ring">
-              <InputArea
-                value={prompt}
-                onValueChange={setPrompt}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    submit();
-                  }
-                }}
-                placeholder={
-                  busy
-                    ? "Queue a follow-up, or steer the running turn"
-                    : "Ask OpenCode something"
-                }
-                aria-label="Message OpenCode"
-                disabled={!connected}
-                rows={2}
-                className="flex-1 !bg-transparent !shadow-none !ring-0 !outline-none focus:!ring-0"
-              />
-              {busy ? (
-                <div className="mb-0.5 flex gap-1.5">
-                  <Button
+              {/* Capability Pills Row Underneath */}
+              <div className="mizan-capability-pills">
+                {CAPABILITY_PILLS.map((pill) => (
+                  <button
+                    key={pill.label}
                     type="button"
-                    variant="secondary"
-                    size="sm"
-                    aria-label="Steer"
-                    disabled={prompt.trim() === ""}
-                    onClick={() => submit("steer")}
+                    disabled={!connected}
+                    onClick={() => setPrompt(pill.value)}
+                    className="mizan-pill"
                   >
-                    Steer
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    shape="square"
-                    aria-label="Stop"
-                    onClick={abort}
-                    icon={<StopIcon size={18} weight="fill" />}
-                  />
-                </div>
-              ) : (
-                <Button
-                  type="submit"
-                  variant="primary"
-                  shape="square"
-                  aria-label="Send message"
-                  disabled={!connected || prompt.trim() === ""}
-                  icon={<PaperPlaneRightIcon size={18} />}
-                  className="mb-0.5"
-                />
-              )}
+                    {pill.icon}
+                    <span>{pill.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </form>
-          <div className="flex items-center justify-center gap-2 px-5 py-3">
-            <span className="hidden text-[10px] text-kumo-inactive sm:inline">
-              Enter to send · Shift+Enter for a new line
-            </span>
-            <span className="hidden text-kumo-line sm:inline">·</span>
+          </main>
+        ) : (
+          <>
+            <main className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
+                {visible.map((message) => (
+                  <Message key={message.id} message={message} live={live} />
+                ))}
+
+                {unseen.map(([id, text]) => (
+                  <div key={id} className="flex items-start gap-3">
+                    <Avatar />
+                    <div className="min-w-0 flex-1 space-y-3">
+                      {partTexts(text, undefined, "reasoning").map(
+                        (part, index) =>
+                          part ? (
+                            <Reasoning key={`r-${index}`} text={part} />
+                          ) : null
+                      )}
+                      {partTexts(text, undefined, "text").map((part, index) =>
+                        part ? <Markdown key={`t-${index}`} text={part} /> : null
+                      )}
+                      <span className="streaming-cursor" />
+                    </div>
+                  </div>
+                ))}
+
+                {waiting ? (
+                  <div className="flex items-start gap-3">
+                    <Avatar />
+                    <div className="rounded-xl border border-[#C8A36A]/25 bg-[#082840]/50 px-4 py-3">
+                      <div className="flex items-center gap-2 text-sm text-[#C4BAA6]">
+                        <GearIcon
+                          size={15}
+                          className="animate-spin text-[#C8A36A]"
+                        />
+                        Mizan Agent is thinking…
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {queued.length > 0 ? (
+                  <p className="ml-11 text-xs text-[#C8A36A]">
+                    {queued.length} queued behind this run
+                  </p>
+                ) : null}
+
+                {error ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+                  >
+                    {error}
+                  </div>
+                ) : null}
+
+                <div ref={endRef} />
+              </div>
+            </main>
+
+            <div className="shrink-0 px-4 pt-2 pb-1">
+              <div className="mx-auto max-w-3xl">{renderComposer()}</div>
+            </div>
+          </>
+        )}
+
+        {/* Footer (Kimi Style Bottom Legal / Attribution Bar) */}
+        <footer className="shrink-0 px-5 py-2.5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#C4BAA6]/70">
+            <span>Mizan Consult AI Coding Harness · Safe Frame Protected</span>
+            <span>·</span>
             <PoweredByCloudflare href="https://developers.cloudflare.com/agents/" />
           </div>
-        </div>
+        </footer>
       </section>
     </div>
   );
