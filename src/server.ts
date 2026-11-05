@@ -19,6 +19,7 @@ import { WebSockets } from "agents/websockets";
 import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
+import { createMizanMcpPlugin, MizanMcpManager } from "./mcp";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -43,6 +44,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
       })
     ]
   });
+  readonly mcp = new MizanMcpManager(this.ctx.storage as never);
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
       OpenCodeWorkerd.create({
@@ -66,7 +68,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
           ...this.modelRouter.plugins,
           workspacePlugin(this.workspace),
           createOperationalToolsPlugin(this.workspace, this.env),
-          createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString())
+          createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString()),
+          createMizanMcpPlugin(this.mcp)
         ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
@@ -84,7 +87,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
     {
       getState: () => this.#getModelRouterState(),
       updateState: (patch) => this.#updateModelRouterState(patch)
-    }
+    },
+    this.mcp
   );
   readonly webSockets = new WebSockets(this.sockets.options());
   readonly lifecycle = Lifecycle.install(this)
