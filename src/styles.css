@@ -413,3 +413,5 @@ body {
   .mizan-file-tab-open { max-width: 10rem; }
   .mizan-file-viewer { padding-inline: 0.75rem; }
 }
+
+.mizan-top-header { position: sticky; top: 0; z-index: 30; background: var(--mizan-night); }
