@@ -25,11 +25,14 @@ export type ClientMessage =
       readonly id?: string;
       readonly text: string;
       readonly whenBusy?: OpenCodeWhenBusy;
+      readonly attachments?: readonly { readonly name: string; readonly contentBase64: string }[];
     }
   | { readonly type: "abort"; readonly id?: string }
   | { readonly type: "create"; readonly id?: string }
   | { readonly type: "resync"; readonly id?: string }
   | { readonly type: "mcp_list"; readonly id?: string }
+  | { readonly type: "workspace_list"; readonly id?: string; readonly path: string }
+  | { readonly type: "workspace_read"; readonly id?: string; readonly path: string }
   | { readonly type: "mcp_add"; readonly id?: string; readonly name: string; readonly url: string }
   | { readonly type: "mcp_set_enabled"; readonly id?: string; readonly name: string; readonly enabled: boolean }
   | { readonly type: "mcp_remove"; readonly id?: string; readonly name: string }
@@ -65,6 +68,18 @@ export type ServerMessage =
     }
   | ({ readonly type: "model_router" } & ModelRouterState)
   | { readonly type: "mcp_state"; readonly servers: readonly { name: string; url: string; enabled: boolean; status?: string }[] }
+  | {
+      readonly type: "workspace_files";
+      readonly path: string;
+      readonly entries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
+    }
+  | {
+      readonly type: "workspace_file";
+      readonly path: string;
+      readonly content: string;
+      readonly size: number;
+      readonly modifiedAt: number;
+    }
   /** Replaces the client's state for the session. */
   | ({ readonly type: "snapshot" } & SessionSnapshot)
   /** The session's events from `session.events()`, live deltas included. */
