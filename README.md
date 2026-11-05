@@ -53,6 +53,7 @@ This example is the only documentation for them for now.
   OpenCode plugin, over the `AI` binding: Workers AI ids, AI Gateway catalog
   ids (`anthropic/claude-opus-4.8`) and dynamic routes, with no account id or
   API token.
+- **Mizan workspace UI.** The sidebar browses the same Durable Object-backed `Workspace` at `/workspace`; opening a text file creates a closable tab in the top tab strip. Files up to 256 KiB can be previewed as text. The composer accepts up to three attachments (2 MiB each, 4 MiB total), stores them under `/workspace/uploads`, and passes their paths to the agent in the submitted message. Binary attachments can be supplied to the agent, but the browser does not render them as a preview.
 - **App glue that isn't part of the harness.**
   - `sockets.ts` puts sessions on `WebSockets`. Each socket gets a snapshot
     of the transcript. While a session runs, one stream from
