@@ -807,6 +807,7 @@ function App() {
               </button>
               <span className="min-w-0 truncate font-mono text-[10px] text-[#C4BAA6]/75">{workspacePath}</span>
             </div>
+            {error ? <p role="alert" className="mx-2 mb-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1.5 text-[10px] text-red-200">{error}</p> : null}
             <div className="max-h-56 space-y-0.5 overflow-y-auto px-1">
               {workspaceEntries.length === 0 ? (
                 <p className="px-3 py-2 text-[11px] text-[#C4BAA6]/60">This folder is empty.</p>
@@ -815,7 +816,14 @@ function App() {
                   key={entry.path}
                   type="button"
                   title={entry.path}
-                  onClick={() => entry.isDirectory ? browseWorkspace(entry.path) : openWorkspaceFile(entry.path)}
+                  onClick={() => {
+                    if (entry.isDirectory) {
+                      browseWorkspace(entry.path);
+                    } else {
+                      openWorkspaceFile(entry.path);
+                      if (window.innerWidth < 1024) setSessionsOpen(false);
+                    }
+                  }}
                   className="mizan-workspace-entry"
                 >
                   {entry.isDirectory ? <FolderIcon size={14} className="shrink-0 text-[#C8A36A]" /> : <FileTextIcon size={14} className="shrink-0 text-[#C4BAA6]" />}
