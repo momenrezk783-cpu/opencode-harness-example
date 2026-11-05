@@ -81,6 +81,11 @@ export class MizanMcpManager {
     this.#api = api;
     this.#servers = (await this.#storage.get<Record<string, StoredMcpServer>>(STORAGE_KEY)) ?? {};
     await api.transform((editor) => {
+      for (const [name] of editor.list()) {
+        if (name.startsWith(CONFIG_PREFIX) && !this.#servers[name.slice(CONFIG_PREFIX.length)]) {
+          editor.remove(name);
+        }
+      }
       for (const server of Object.values(this.#servers)) {
         editor.set(`${CONFIG_PREFIX}${server.name}`, {
           type: "remote",
@@ -135,18 +140,6 @@ export class MizanMcpManager {
   async #persistAndReload(): Promise<void> {
     await this.#storage.put(STORAGE_KEY, this.#servers);
     const api = this.#requireApi();
-    await api.transform((editor) => {
-      for (const [name, server] of Object.entries(this.#servers)) {
-        editor.set(`${CONFIG_PREFIX}${name}`, {
-          type: "remote",
-          url: server.url,
-          disabled: !server.enabled
-        });
-      }
-      for (const [name] of editor.list()) {
-        if (name.startsWith(CONFIG_PREFIX) && !this.#servers[name.slice(CONFIG_PREFIX.length)]) editor.remove(name);
-      }
-    });
     await api.reload();
   }
 }
