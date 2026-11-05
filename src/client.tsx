@@ -1032,6 +1032,9 @@ function App() {
               <div className="p-6 text-sm text-[#C4BAA6]">Loading file…</div>
             )}
           </main>
+          <div className="shrink-0 px-4 pt-2 pb-1">
+            <div className="mx-auto max-w-3xl">{renderComposer()}</div>
+          </div>
         ) : empty ? (
           <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12">
             <div className="w-full max-w-3xl">
