@@ -1748,6 +1748,107 @@ function App() {
   );
 }
 
+function RootAuthGate() {
+  const [authState, setAuthState] = useState<"checking" | "authenticated" | "required">("checking");
+  const [tokenInput, setTokenInput] = useState("");
+  const [authError, setAuthError] = useState<string | undefined>();
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/auth", { method: "GET", credentials: "same-origin" })
+      .then(async (res) => {
+        if (!res.ok) {
+          setAuthState("required");
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as { authenticated?: boolean };
+        setAuthState(data.authenticated ? "authenticated" : "required");
+      })
+      .catch(() => setAuthState("authenticated"));
+  }, []);
+
+  if (authState === "checking") {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-[#071E2E] text-xs font-mono text-[#C4BAA6]">
+        Verifying Mizan security boundary…
+      </div>
+    );
+  }
+
+  if (authState === "required") {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-[#071E2E] px-4 text-[#F7F4EC]">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!tokenInput.trim() || submitting) return;
+            setSubmitting(true);
+            setAuthError(undefined);
+            try {
+              const res = await fetch("/api/auth", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({ token: tokenInput.trim() })
+              });
+              if (res.ok) {
+                setAuthState("authenticated");
+              } else {
+                const body = (await res.json().catch(() => ({}))) as { error?: string };
+                setAuthError(body.error ?? "Invalid token");
+              }
+            } catch {
+              setAuthError("Network error while verifying token");
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+          className="w-full max-w-sm space-y-4 rounded-2xl border border-[#C8A36A]/35 bg-[#082840]/90 p-6 shadow-xl"
+        >
+          <div className="flex items-center gap-3">
+            <MizanBrandMark size={24} />
+            <div>
+              <h1 className="text-sm font-semibold text-[#F7F4EC]">Mizan Coding Harness</h1>
+              <p className="text-[11px] text-[#C4BAA6]">Protected by CODING_AGENT_AUTH_TOKEN</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="mizan-auth-token" className="block text-xs text-[#C4BAA6]">
+              Access Token
+            </label>
+            <input
+              id="mizan-auth-token"
+              type="password"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Enter CODING_AGENT_AUTH_TOKEN"
+              autoFocus
+              className="w-full rounded-lg border border-[#C8A36A]/30 bg-[#07111A] px-3 py-2 text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/50 focus:border-[#C8A36A] focus:outline-none"
+            />
+          </div>
+
+          {authError ? (
+            <p role="alert" className="text-xs text-red-300">
+              {authError}
+            </p>
+          ) : null}
+
+          <button
+            type="submit"
+            disabled={submitting || !tokenInput.trim()}
+            className="w-full rounded-lg border border-[#C8A36A]/50 bg-[#C8A36A]/20 px-4 py-2 text-xs font-semibold text-[#F7F4EC] transition hover:bg-[#C8A36A]/30 disabled:opacity-40"
+          >
+            {submitting ? "Unlocking…" : "Unlock Workspace"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return <App />;
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");
-createRoot(root).render(<App />);
+createRoot(root).render(<RootAuthGate />);

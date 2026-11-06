@@ -99,7 +99,9 @@ export class OpenCodeAgent extends DurableObject<Env> {
           }),
           createSubagentPlugin(this.workspace, this.diagnostics),
           createOperationalToolsPlugin(this.workspace, this.env),
-          createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString()),
+          ...(this.env.CODING_AGENT_AUTH_TOKEN?.trim()
+            ? [createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString())]
+            : []),
           createMizanMcpPlugin(this.mcp)
         ]
       }),
@@ -229,16 +231,79 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 }
 
+const AUTH_COOKIE_NAME = "mizan_coding_auth";
+
+function parseCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+function isAuthorizedRequest(request: Request, expectedToken: string): boolean {
+  const bearer = request.headers.get("Authorization");
+  if (bearer === `Bearer ${expectedToken}`) return true;
+  const headerToken = request.headers.get("X-Coding-Agent-Token");
+  if (headerToken === expectedToken) return true;
+  const cookieToken = parseCookie(
+    request.headers.get("Cookie"),
+    AUTH_COOKIE_NAME
+  );
+  if (cookieToken === expectedToken) return true;
+  return false;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(request.url);
+      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
+      if (url.pathname === "/api/auth" && request.method === "GET") {
+        if (!requiredToken) {
+          return Response.json({ authenticated: true, mode: "open" });
+        }
+        return Response.json({
+          authenticated: isAuthorizedRequest(request, requiredToken),
+          mode: "token"
+        });
+      }
 
       if (url.pathname === "/api/auth" && request.method === "POST") {
-        return Response.json({ authenticated: true, mode: "open" });
+        if (!requiredToken) {
+          return Response.json({ authenticated: true, mode: "open" });
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          token?: string;
+        };
+        if (typeof body.token !== "string" || body.token.trim() !== requiredToken) {
+          return Response.json({ error: "Invalid auth token" }, { status: 401 });
+        }
+        const secure = url.protocol === "https:" ? "; Secure" : "";
+        return new Response(JSON.stringify({ authenticated: true, mode: "token" }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(requiredToken)}; Path=/; HttpOnly; SameSite=Strict${secure}`
+          }
+        });
+      }
+
+      if (requiredToken && url.pathname.startsWith("/agents/")) {
+        if (!isAuthorizedRequest(request, requiredToken)) {
+          return Response.json(
+            { error: "Unauthorized: valid CODING_AGENT_AUTH_TOKEN required" },
+            { status: 401 }
+          );
+        }
       }
 
       if (url.pathname === "/api/mcp/diagnostics" && (request.method === "GET" || request.method === "POST")) {
+        if (requiredToken && !isAuthorizedRequest(request, requiredToken)) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
         const configAudit = auditConfigConflicts(env);
         return Response.json({
           jsonrpc: "2.0",
@@ -253,6 +318,10 @@ export default {
       }
 
       if (url.pathname === "/sandbox/run" && request.method === "POST") {
+        if (!requiredToken || !isAuthorizedRequest(request, requiredToken)) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
         const body = (await request.json().catch(() => ({}))) as {
           command?: string;
           sandboxId?: string;
