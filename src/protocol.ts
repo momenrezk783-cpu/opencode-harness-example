@@ -11,12 +11,28 @@ import type {
   ModelSelection,
   ModelSelectionPolicy
 } from "./model-router";
+import type {
+  DiagnosticsReport,
+  VoiceCallCorrelationReport,
+  VoiceCallDiagnosticInput
+} from "./diagnostics";
 
 /**
  * This app's WebSocket protocol, served by `sockets.ts`. The harness knows
  * nothing about it: it is one way to put a session's transcript, its live
  * events and `session.submit()` on a socket.
  */
+
+export type McpServerView = {
+  readonly name: string;
+  readonly url: string;
+  readonly enabled: boolean;
+  readonly status?: string;
+  readonly authHeaderEnv?: string;
+  readonly latencyMs?: number;
+  readonly lastCheckedAt?: number;
+  readonly healthError?: string;
+};
 
 /** Client → server. Commands with an `id` get a `result` or `error` back. */
 export type ClientMessage =
@@ -33,9 +49,22 @@ export type ClientMessage =
   | { readonly type: "mcp_list"; readonly id?: string }
   | { readonly type: "workspace_list"; readonly id?: string; readonly path: string }
   | { readonly type: "workspace_read"; readonly id?: string; readonly path: string }
-  | { readonly type: "mcp_add"; readonly id?: string; readonly name: string; readonly url: string }
+  | {
+      readonly type: "mcp_add";
+      readonly id?: string;
+      readonly name: string;
+      readonly url: string;
+      readonly authHeaderEnv?: string;
+    }
   | { readonly type: "mcp_set_enabled"; readonly id?: string; readonly name: string; readonly enabled: boolean }
   | { readonly type: "mcp_remove"; readonly id?: string; readonly name: string }
+  | { readonly type: "mcp_probe"; readonly id?: string; readonly name?: string }
+  | { readonly type: "diagnostics_get"; readonly id?: string; readonly probeVoice?: boolean }
+  | {
+      readonly type: "voice_correlate";
+      readonly id?: string;
+      readonly payload: VoiceCallDiagnosticInput;
+    }
   | {
       readonly type: "set_model_policy";
       readonly id?: string;
@@ -67,7 +96,12 @@ export type ServerMessage =
       readonly sessions: readonly OpenCodeSessionInfo[];
     }
   | ({ readonly type: "model_router" } & ModelRouterState)
-  | { readonly type: "mcp_state"; readonly servers: readonly { name: string; url: string; enabled: boolean; status?: string }[] }
+  | { readonly type: "mcp_state"; readonly servers: readonly McpServerView[] }
+  | {
+      readonly type: "diagnostics_state";
+      readonly report: DiagnosticsReport;
+      readonly voiceCorrelation?: VoiceCallCorrelationReport;
+    }
   | {
       readonly type: "workspace_files";
       readonly path: string;

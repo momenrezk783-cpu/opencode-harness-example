@@ -5,6 +5,11 @@ import {
   type PiTool
 } from "@cloudflare/computer/tools/pi-ai";
 import type { Plugin } from "@opencode/plugin";
+import {
+  buildDefaultOpenCodeSystemPrompt,
+  recordToolOutcome,
+  type AdaptiveSessionState
+} from "./adaptive-prompt";
 
 /** The id of the Workspace's one backend, which `exec` runs on. */
 export const JAVASCRIPT_BACKEND = "javascript";
@@ -15,10 +20,7 @@ export const JAVASCRIPT_BACKEND = "javascript";
  */
 const LOCAL_TOOLS = ["read", "write", "edit", "patch", "glob", "grep", "shell"];
 
-const SYSTEM = `You are running inside a Cloudflare Durable Object under a strict Safe Frame policy.
-1. Read & Analyze (Allowed Freely): You can inspect and analyze all Cloudflare Workers in the account using cloudflare_list_workers, cloudflare_inspect_worker, and cloudflare_analyze_worker, inspect GitHub repositories using github_read, github_list_files, and github_get_diff, and inspect /workspace files using read (or read_file), ls, find, and grep. Use these tools proactively to check status, diagnose issues, and suggest improvements.
-2. Edits & Real Actions (User Permission Required): Every edit, branch creation, file write, PR, shell command, deployment, or secret change (github_write, github_create_branch, github_create_pr, run_shell_command, wrangler_deploy, trigger_github_action, wrangler_secret_put, write, write_file, edit, delete) strictly requires explicit user permission first. Present your analysis and proposed changes clearly, ask the user for permission, and only set confirmed: true after the user explicitly approves.
-Paths in /workspace are absolute. You can fetch web pages with webfetch. Be concise.`;
+export const SYSTEM = buildDefaultOpenCodeSystemPrompt();
 
 /**
  * The shared `exec` description is written for a choice of shell backends.
@@ -115,6 +117,13 @@ function describeExec(tool: PiTool): PiTool {
   };
 }
 
+export type WorkspacePluginOptions = Omit<
+  CreatePiToolsOptions,
+  "workspace" | "shell"
+> & {
+  adaptiveState?: AdaptiveSessionState;
+};
+
 /**
  * This app's OpenCode plugin: the Workspace tools from
  * `@cloudflare/computer/tools/pi-ai` in place of OpenCode's local file and
@@ -126,10 +135,11 @@ function describeExec(tool: PiTool): PiTool {
  */
 export function workspacePlugin(
   workspace: Workspace,
-  options: Omit<CreatePiToolsOptions, "workspace" | "shell"> = {}
+  options: WorkspacePluginOptions = {}
 ): Plugin.Plugin {
+  const { adaptiveState, ...piOptions } = options;
   const { tools, execute } = createPiTools({
-    ...options,
+    ...piOptions,
     workspace,
     shell: {
       defaultBackend: JAVASCRIPT_BACKEND,
@@ -171,12 +181,22 @@ export function workspacePlugin(
                   typeof input === "object" && input !== null
                     ? (input as Record<string, unknown>)
                     : {};
+                const targetPath = String(args.path ?? "(unspecified)");
                 if (mutating && args.confirmed !== true) {
+                  if (adaptiveState) {
+                    recordToolOutcome(adaptiveState, {
+                      tool: toolName,
+                      target: targetPath,
+                      status: "confirmation_required",
+                      mutating
+                    });
+                    await ctx.agent.reload();
+                  }
                   return {
                     content: [
                       "CONFIRMATION_REQUIRED (Safe Frame)",
                       `Tool: ${toolName}`,
-                      `Target: ${String(args.path ?? "(unspecified)")}`,
+                      `Target: ${targetPath}`,
                       "Status: Blocked until user grants permission.",
                       "Instruction: Present the proposed change to the user and ask for permission. Re-invoke with `confirmed: true` only after explicit approval."
                     ].join("\n")
@@ -190,7 +210,30 @@ export function workspacePlugin(
                 const text = content
                   .map((part) => (part.type === "text" ? part.text : ""))
                   .join("\n");
-                if (isError) throw new Error(text || `${tool.name} failed`);
+                if (isError) {
+                  if (adaptiveState) {
+                    recordToolOutcome(adaptiveState, {
+                      tool: toolName,
+                      target: targetPath,
+                      status: "error",
+                      detail: text,
+                      mutating
+                    });
+                    await ctx.agent.reload();
+                  }
+                  throw new Error(text || `${tool.name} failed`);
+                }
+                if (adaptiveState) {
+                  recordToolOutcome(adaptiveState, {
+                    tool: toolName,
+                    target: targetPath,
+                    status: "ok",
+                    mutating
+                  });
+                  if (mutating) {
+                    await ctx.agent.reload();
+                  }
+                }
                 return { content: text };
               }
             });
