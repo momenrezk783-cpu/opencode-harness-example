@@ -34,8 +34,8 @@ import {
   XCircle as XCircleIcon
 } from "@phosphor-icons/react";
 import { code } from "@streamdown/code";
-import type { OpenCodeMessage } from "agents/harness/opencode";
-import { useEffect, useRef, useState } from "react";
+import { ROOT_SESSION, type OpenCodeMessage } from "agents/harness/opencode";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Streamdown } from "streamdown";
@@ -45,6 +45,7 @@ import {
   type LiveText
 } from "./use-opencode-session";
 import type { ModelSelectionPolicy } from "./model-router";
+import type { SubagentReport } from "./subagents";
 import "./styles.css";
 
 const OBJECT_KEY = "opencode-harness-object";
@@ -59,16 +60,22 @@ const CAPABILITY_PILLS = [
       "Use cloudflare_list_workers and cloudflare_analyze_worker to check all Cloudflare Workers in the account and suggest improvements without making any edits."
   },
   {
+    icon: <BrainIcon size={14} weight="duotone" />,
+    label: "Delegate Subagent",
+    value:
+      "Use invoke_subagent with role 'worker_auditor' to audit our Worker configuration, bindings, and latency bottlenecks."
+  },
+  {
+    icon: <PlugsIcon size={14} weight="duotone" />,
+    label: "Diagnose Voice Agent",
+    value:
+      "Use mizan_voice_diagnostics to check the internal Mizan Voice Agent (mizan-consult) health and correlate call guard/evaluator metrics."
+  },
+  {
     icon: <GitBranchIcon size={14} weight="duotone" />,
     label: "GitHub Repo & PRs",
     value:
       "Inspect the repository structure and recent commits using github_list_files and github_get_diff, then summarize the current branch status."
-  },
-  {
-    icon: <CodeIcon size={14} weight="duotone" />,
-    label: "Inspect Workspace",
-    value:
-      "Use exec to run JavaScript that lists /workspace and returns the size of each file."
   },
   {
     icon: <TerminalIcon size={14} weight="duotone" />,
@@ -77,16 +84,10 @@ const CAPABILITY_PILLS = [
       "Propose running a diagnostic check inside MizanDevSandbox and ask for my confirmation first."
   },
   {
-    icon: <FilePlusIcon size={14} weight="duotone" />,
-    label: "Write File",
-    value:
-      "Propose writing a configuration summary to /workspace/mizan-status.md and ask for my permission first."
-  },
-  {
     icon: <ShieldCheckIcon size={14} weight="duotone" />,
     label: "Safe Frame Audit",
     value:
-      "Inspect all Worker bindings and secrets configuration in Safe Frame Read-Only mode and report any security recommendations."
+      "Use invoke_subagent with role 'security_gate' to audit workspace files and Worker bindings in Safe Frame Read-Only mode."
   }
 ] satisfies Array<{ icon: ReactNode; label: string; value: string }>;
 
@@ -155,16 +156,81 @@ function toolOutput(part: ToolPart): string {
   return "";
 }
 
-function ToolCard({ part }: { part: ToolPart }) {
+function parseSubagentReport(output: string): SubagentReport | null {
+  if (!output) return null;
+  try {
+    const parsed = JSON.parse(output) as SubagentReport;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.subagentRole === "string" &&
+      Array.isArray(parsed.findings)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Fallback to raw output view
+  }
+  return null;
+}
+
+const TERMINAL_TOOL_NAMES = new Set([
+  "run_shell_command",
+  "linux_exec",
+  "exec"
+]);
+
+function ToolCard({
+  part,
+  onQuickReply
+}: {
+  part: ToolPart;
+  onQuickReply?: (text: string) => void;
+}) {
   const { status } = part.state;
   const output = toolOutput(part);
   const failed = status === "error";
   const done = status === "completed";
+  const needsApproval = output.includes("CONFIRMATION_REQUIRED");
+  const isSubagent = part.name === "invoke_subagent";
+  const isTerminalTool = TERMINAL_TOOL_NAMES.has(part.name);
+  const subagentReport = isSubagent ? parseSubagentReport(output) : null;
+
+  const inputRecord =
+    typeof part.state.input === "object" && part.state.input !== null
+      ? (part.state.input as Record<string, unknown>)
+      : {};
+  const commandPreview =
+    typeof inputRecord.command === "string"
+      ? inputRecord.command
+      : typeof inputRecord.path === "string"
+        ? inputRecord.path
+        : typeof inputRecord.task === "string"
+          ? inputRecord.task
+          : "";
+
   return (
-    <details className="rounded-xl border border-[#C8A36A]/25 bg-[#082840]/45 backdrop-blur-sm">
+    <details
+      open={needsApproval || Boolean(subagentReport)}
+      className={`rounded-xl border backdrop-blur-sm ${
+        needsApproval
+          ? "border-[#C8A36A] bg-[#082840]/75 shadow-md"
+          : isSubagent
+            ? "border-[#C8A36A]/45 bg-[#082840]/60"
+            : isTerminalTool
+              ? "border-[#C8A36A]/30 bg-[#07111A]/95"
+              : "border-[#C8A36A]/25 bg-[#082840]/45"
+      }`}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3.5 py-2.5">
         {failed ? (
           <XCircleIcon size={15} className="text-red-400" />
+        ) : needsApproval ? (
+          <ShieldCheckIcon size={16} className="text-[#C8A36A]" />
+        ) : isSubagent ? (
+          <BrainIcon size={16} className="text-[#C8A36A]" />
+        ) : isTerminalTool ? (
+          <TerminalIcon size={15} className="text-[#C8A36A]" />
         ) : done ? (
           <CheckCircleIcon size={15} className="text-[#C8A36A]" />
         ) : (
@@ -172,31 +238,106 @@ function ToolCard({ part }: { part: ToolPart }) {
         )}
         <span className="min-w-0 flex-1 truncate text-xs text-[#F7F4EC]">
           <span className="font-mono font-semibold text-[#C8A36A]">
-            {part.name}
+            {isSubagent && subagentReport
+              ? `Subagent · ${subagentReport.roleTitle}`
+              : isTerminalTool
+                ? `$ ${part.name}`
+                : part.name}
           </span>
-          {output ? (
+          {commandPreview ? (
+            <span className="ml-2 font-mono text-[#C4BAA6]">
+              {commandPreview}
+            </span>
+          ) : output ? (
             <span className="ml-2 text-[#C4BAA6]">{output}</span>
           ) : null}
         </span>
+        {subagentReport ? (
+          <span className="font-mono text-[10px] text-[#C4BAA6]">
+            {subagentReport.durationMs}ms
+          </span>
+        ) : null}
         <Badge variant={failed ? "destructive" : "secondary"}>
-          {failed ? "Failed" : done ? "Done" : "Running"}
+          {failed
+            ? "Failed"
+            : needsApproval
+              ? "Approval Needed"
+              : done
+                ? "Done"
+                : "Running"}
         </Badge>
       </summary>
+
       <div className="space-y-3 border-t border-[#C8A36A]/15 px-3.5 py-3">
-        <div>
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
-            Input
-          </p>
-          <Block value={part.state.input} />
-        </div>
-        {output ? (
-          <div>
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
-              Output
-            </p>
-            <Block value={output} />
+        {subagentReport ? (
+          <div className="space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#C4BAA6]">
+              <span>
+                Task: <strong className="text-[#F7F4EC]">{subagentReport.task}</strong>
+              </span>
+              <span className="font-mono text-[10px]">
+                Session: {subagentReport.sessionId}
+              </span>
+            </div>
+            <ul className="list-disc space-y-1 pl-4 text-[#F7F4EC]">
+              {subagentReport.findings.map((finding, idx) => (
+                <li key={idx}>{finding}</li>
+              ))}
+            </ul>
+            <div className="rounded-lg border border-[#C8A36A]/25 bg-[#07111A]/80 px-3 py-2 text-[11px] text-[#C8A36A]">
+              <strong>Recommendation:</strong> {subagentReport.recommendation}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div>
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
+                {isTerminalTool ? "Command / Input" : "Input"}
+              </p>
+              <Block value={part.state.input} />
+            </div>
+            {output ? (
+              <div>
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#C4BAA6]">
+                  {isTerminalTool ? "Terminal Output" : "Output"}
+                </p>
+                <Block value={output} />
+              </div>
+            ) : null}
+          </>
+        )}
+
+        {needsApproval && onQuickReply ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C8A36A]/40 bg-[#07111A]/90 px-3 py-2">
+            <span className="text-xs text-[#F7F4EC]">
+              Safe Frame gated this operation. Approve to re-run with{" "}
+              <code className="text-[#C8A36A]">confirmed: true</code>?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onQuickReply(
+                    `Approved: please run ${part.name} with confirmed: true for the proposed scope.`
+                  )
+                }
+                className="rounded-lg bg-[#C8A36A] px-3 py-1 text-xs font-semibold text-[#07111A] transition hover:bg-[#d8b67e]"
+              >
+                Approve & Run
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onQuickReply(`Cancel ${part.name}: do not apply this change.`)
+                }
+                className="rounded-lg border border-[#C8A36A]/30 px-2.5 py-1 text-xs text-[#C4BAA6] hover:text-[#F7F4EC]"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         ) : null}
+
         {part.state.status === "error" ? (
           <Block value={part.state.error.message} />
         ) : null}
@@ -243,10 +384,12 @@ function Avatar() {
 
 function AssistantMessage({
   message,
-  live
+  live,
+  onQuickReply
 }: {
   message: Assistant;
   live: LiveText | undefined;
+  onQuickReply?: (text: string) => void;
 }) {
   const streaming = message.time.completed === undefined;
   const onlyReasoning =
@@ -275,7 +418,13 @@ function AssistantMessage({
               ) : null;
             }
             case "tool":
-              return <ToolCard key={key} part={part} />;
+              return (
+                <ToolCard
+                  key={key}
+                  part={part}
+                  onQuickReply={onQuickReply}
+                />
+              );
           }
         })}
         {reasonings
@@ -306,10 +455,12 @@ function AssistantMessage({
 
 function Message({
   message,
-  live
+  live,
+  onQuickReply
 }: {
   message: OpenCodeMessage;
   live: Readonly<Record<string, LiveText>>;
+  onQuickReply?: (text: string) => void;
 }) {
   switch (message.type) {
     case "user":
@@ -321,7 +472,13 @@ function Message({
         </div>
       );
     case "assistant":
-      return <AssistantMessage message={message} live={live[message.id]} />;
+      return (
+        <AssistantMessage
+          message={message}
+          live={live[message.id]}
+          onQuickReply={onQuickReply}
+        />
+      );
     case "synthetic":
       return (
         <p className="text-center text-xs text-[#C4BAA6]">
@@ -372,6 +529,7 @@ function App() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [mcpName, setMcpName] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpAuthEnv, setMcpAuthEnv] = useState("");
   const [fileTabs, setFileTabs] = useState<Array<{
     path: string;
     content: string;
@@ -380,8 +538,20 @@ function App() {
   }>>([]);
   const [activeTab, setActiveTab] = useState("chat");
   const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
+  const [voiceCallId, setVoiceCallId] = useState("call_demo_01");
+  const [voiceHonorifics, setVoiceHonorifics] = useState(0);
+  const [voiceMsaHits, setVoiceMsaHits] = useState(0);
+  const [voiceLlmErrors, setVoiceLlmErrors] = useState(0);
+  const [voiceTurns, setVoiceTurns] = useState(6);
+  const [voiceResolved, setVoiceResolved] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const handleUnknownSession = useCallback(() => {
+    localStorage.removeItem(SESSION_KEY);
+    setSessionSelected(false);
+    setSession("");
+  }, []);
 
   const {
     status,
@@ -391,7 +561,11 @@ function App() {
     sessions,
     modelRouter,
     mcpServers,
+    diagnostics,
+    voiceCorrelation,
     manageMcp,
+    refreshDiagnostics,
+    correlateVoiceCall,
     workspaceEntries,
     workspacePath,
     workspaceFile,
@@ -403,18 +577,20 @@ function App() {
     abort,
     create,
     setModelPolicy,
-    fail
-  } = useOpenCodeSession(object, session, () => {
-    localStorage.removeItem(SESSION_KEY);
-    setSessionSelected(false);
-    setSession("");
-  });
+    fail,
+    clearError
+  } = useOpenCodeSession(object, session, handleUnknownSession);
 
   const connected = status === "open";
+  const hasLiveDeltas = Object.keys(live).length > 0;
 
+  // Throttle scroll behavior: use instant scroll during high-frequency token deltas
+  // to avoid layout thrashing, and smooth scroll on message boundaries.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, live, busy]);
+    endRef.current?.scrollIntoView({
+      behavior: hasLiveDeltas ? "instant" : "smooth"
+    });
+  }, [messages.length, hasLiveDeltas, busy]);
 
   useEffect(() => {
     if (!workspaceFile) return;
@@ -424,6 +600,32 @@ function App() {
     });
     setActiveTab(workspaceFile.path);
   }, [workspaceFile]);
+
+  const choose = useCallback((next: string) => {
+    localStorage.setItem(SESSION_KEY, next);
+    setSessionSelected(true);
+    setSessionsOpen(false);
+    setSession(next);
+  }, []);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K -> New chat, Escape -> close drawers/popovers
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (connected) {
+          create().then(choose, fail);
+        }
+      } else if (event.key === "Escape") {
+        setModelSettingsOpen(false);
+        if (window.innerWidth < 1024) {
+          setSessionsOpen(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [connected, create, choose, fail]);
 
   const queued = pending.filter((operation) => operation.status === "queued");
   const activeModelId = modelRouter?.activeModel.id ?? MODEL;
@@ -436,16 +638,9 @@ function App() {
         provider.models.map((model) => ({ providerId: provider.id, model }))
       ) ?? [];
 
-  const choose = (next: string) => {
-    localStorage.setItem(SESSION_KEY, next);
-    setSessionSelected(true);
-    setSessionsOpen(false);
-    setSession(next);
-  };
-
   const submit = async (whenBusy: "followUp" | "steer" = "followUp") => {
     const text = prompt.trim();
-    if ((!text && pendingAttachments.length === 0) || !connected || !sessionSelected) return;
+    if ((!text && pendingAttachments.length === 0) || !connected) return;
     const files = [...pendingAttachments];
     setPrompt("");
     setPendingAttachments([]);
@@ -457,10 +652,24 @@ function App() {
         }))
       );
       submitPrompt(text, whenBusy, attachments);
+      if (!sessionSelected) {
+        choose(ROOT_SESSION);
+      }
     } catch (cause) {
       fail(cause);
     }
   };
+
+  const handleQuickReply = useCallback(
+    (text: string) => {
+      if (!connected) return;
+      submitPrompt(text, "followUp");
+      if (!sessionSelected) {
+        choose(ROOT_SESSION);
+      }
+    },
+    [connected, sessionSelected, choose, submitPrompt]
+  );
 
   const unseen = Object.entries(live).filter(
     ([id]) => !messages.some((message) => message.id === id)
@@ -498,7 +707,7 @@ function App() {
           ref={fileInputRef}
           type="file"
           multiple
-          disabled={!sessionSelected}
+          disabled={!connected}
           className="hidden"
           aria-label="Attach files"
           onChange={(event) => {
@@ -542,24 +751,22 @@ function App() {
             }
           }}
           placeholder={
-            !sessionSelected
-              ? "Choose a chat or start New chat to begin..."
-              : busy
-                ? "Queue a follow-up, or steer the running Mizan coding agent..."
-                : "Ask anything, or task Mizan Coding Agent..."
+            busy
+              ? "Queue a follow-up, or steer the running Mizan coding agent..."
+              : "Ask anything, delegate a subagent, or task Mizan Coding Agent..."
           }
           aria-label="Message Mizan Coding Agent"
-          disabled={!connected || !sessionSelected}
+          disabled={!connected}
           rows={empty ? 3 : 2}
           className="w-full !border-0 !bg-transparent text-sm !text-[#F7F4EC] placeholder:!text-[#C4BAA6]/65 !shadow-none !ring-0 !outline-none focus:!ring-0"
         />
 
-        {/* Composer Bottom Toolbar (Kimi Layout: Left "+", Model/Action right) */}
+        {/* Composer Bottom Toolbar */}
         <div className="mt-2 flex items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={!sessionSelected}
+              disabled={!connected}
               onClick={() => fileInputRef.current?.click()}
               title="Attach files to this message"
               aria-label="Attach files"
@@ -571,10 +778,10 @@ function App() {
               type="button"
               onClick={() =>
                 setPrompt(
-                  "Use exec to list all files in /workspace and inspect the project layout."
+                  "Use invoke_subagent with role 'researcher' to inspect /workspace and summarize the architecture."
                 )
               }
-              title="Quick workspace action"
+              title="Delegate to Researcher Subagent"
               className="inline-flex size-7 items-center justify-center rounded-full border border-[#C8A36A]/30 bg-[#082840]/70 text-[#C8A36A] transition hover:border-[#C8A36A] hover:bg-[#C8A36A]/15"
             >
               <SparkleIcon size={14} weight="fill" />
@@ -615,7 +822,7 @@ function App() {
               <button
                 type="submit"
                 aria-label="Send message"
-                disabled={!connected || !sessionSelected || (prompt.trim() === "" && pendingAttachments.length === 0)}
+                disabled={!connected || (prompt.trim() === "" && pendingAttachments.length === 0)}
                 className="mizan-send-btn"
               >
                 <ArrowUpIcon size={16} weight="bold" />
@@ -624,7 +831,7 @@ function App() {
           </div>
         </div>
 
-        {/* Sub-bar inside composer: Choose workspace / Plugins (Kimi pattern) */}
+        {/* Sub-bar inside composer */}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#C8A36A]/15 pt-2 text-xs text-[#C4BAA6]">
           <div className="flex items-center gap-4">
             <button
@@ -646,9 +853,20 @@ function App() {
               <PlugsIcon size={14} className="text-[#C8A36A]" />
               <span>External MCP</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("diagnostics");
+                refreshDiagnostics(true);
+              }}
+              className="inline-flex items-center gap-1.5 transition hover:text-[#F7F4EC]"
+            >
+              <ShieldCheckIcon size={14} className="text-[#C8A36A]" />
+              <span>Diagnostics & Voice</span>
+            </button>
           </div>
           <span className="font-mono text-[11px] text-[#C4BAA6]/75">
-            Safe Frame · Durable Object
+            {diagnostics?.adaptiveSummary.currentPhase ?? "DISCOVERY_INSPECT"} · Safe Frame
           </span>
         </div>
       </div>
@@ -657,7 +875,7 @@ function App() {
 
   return (
     <div className="mizan-kimi-shell">
-      {/* Left Collapsible Sidebar (Kimi Layout + Mizan Tools) */}
+      {/* Left Collapsible Sidebar */}
       {sessionsOpen ? (
         <button
           type="button"
@@ -709,19 +927,37 @@ function App() {
             </kbd>
           </button>
 
-          {/* Kimi-Style Tool Navigation adapted to Mizan Actual Capabilities */}
+          {/* Tool Navigation */}
           <div className="space-y-0.5 border-b border-[#C8A36A]/15 pb-3">
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setActiveTab("chat");
                 setPrompt(
-                  "Use cloudflare_list_workers and cloudflare_analyze_worker to inspect all Mizan Cloudflare Workers."
-                )
-              }
+                  "Use invoke_subagent with role 'worker_auditor' to inspect our Cloudflare Worker bindings and latency metrics."
+                );
+              }}
               className="mizan-sidebar-nav-item w-full text-left"
             >
               <BrainIcon size={15} className="text-[#C8A36A]" />
-              <span>My Mizan Agent</span>
+              <span>Subagents & Audit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("diagnostics");
+                refreshDiagnostics(true);
+              }}
+              className="mizan-sidebar-nav-item w-full justify-between text-left"
+              data-active={activeTab === "diagnostics"}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <ShieldCheckIcon size={15} className="text-[#C8A36A]" />
+                <span>Diagnostics & Voice</span>
+              </span>
+              <span className="rounded bg-[#C8A36A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8A36A]">
+                {diagnostics?.overallStatus ?? "live"}
+              </span>
             </button>
             <button
               type="button"
@@ -734,11 +970,12 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setActiveTab("chat");
                 setPrompt(
                   "Inspect GitHub repository files and recent Pull Requests using github_list_files."
-                )
-              }
+                );
+              }}
               className="mizan-sidebar-nav-item w-full text-left"
             >
               <GitBranchIcon size={15} className="text-[#C8A36A]" />
@@ -746,11 +983,12 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setActiveTab("chat");
                 setPrompt(
                   "Check MizanDevSandbox container readiness and workspace files."
-                )
-              }
+                );
+              }}
               className="mizan-sidebar-nav-item w-full justify-between text-left"
             >
               <span className="inline-flex items-center gap-2.5">
@@ -767,20 +1005,42 @@ function App() {
             <section className="mt-3 border-b border-[#C8A36A]/15 pb-3" aria-label="External MCP services">
               <div className="mb-2 flex items-center justify-between px-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">Remote MCP</p>
-                <button type="button" onClick={() => manageMcp({ type: "mcp_list" })} className="text-[11px] text-[#C8A36A]">Refresh</button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => manageMcp({ type: "mcp_probe" })}
+                    className="text-[11px] text-[#C8A36A]"
+                  >
+                    Probe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => manageMcp({ type: "mcp_list" })}
+                    className="text-[11px] text-[#C8A36A]"
+                  >
+                    Refresh
+                  </button>
+                </div>
               </div>
               <form
                 className="space-y-2 px-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!mcpName.trim() || !mcpUrl.trim()) return;
-                  manageMcp({ type: "mcp_add", name: mcpName, url: mcpUrl });
+                  manageMcp({
+                    type: "mcp_add",
+                    name: mcpName,
+                    url: mcpUrl,
+                    ...(mcpAuthEnv.trim() ? { authHeaderEnv: mcpAuthEnv.trim() } : {})
+                  });
                   setMcpName("");
                   setMcpUrl("");
+                  setMcpAuthEnv("");
                 }}
               >
                 <input value={mcpName} onChange={(event) => setMcpName(event.target.value)} placeholder="Server name" aria-label="MCP server name" className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#07111A] px-2.5 py-2 text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/60" />
                 <input value={mcpUrl} onChange={(event) => setMcpUrl(event.target.value)} placeholder="https://example.com/mcp" aria-label="Remote MCP URL" type="url" className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#07111A] px-2.5 py-2 text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/60" />
+                <input value={mcpAuthEnv} onChange={(event) => setMcpAuthEnv(event.target.value)} placeholder="Optional Secret Env (e.g. GITHUB_TOKEN)" aria-label="Optional secret env variable name" className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#07111A] px-2.5 py-2 font-mono text-xs text-[#F7F4EC] placeholder:text-[#C4BAA6]/60" />
                 <button type="submit" disabled={!connected || !mcpName.trim() || !mcpUrl.trim()} className="w-full rounded-lg border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-3 py-2 text-xs font-semibold text-[#F7F4EC] disabled:opacity-40">Add remote server</button>
               </form>
               <div className="mt-3 space-y-2 px-2">
@@ -788,11 +1048,18 @@ function App() {
                   <div key={server.name} className="rounded-lg border border-[#C8A36A]/20 bg-[#082840]/45 p-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="min-w-0 truncate text-xs font-semibold text-[#F7F4EC]">{server.name}</span>
-                      <span className="shrink-0 text-[10px] text-[#C8A36A]">{server.status ?? (server.enabled ? "starting" : "disabled")}</span>
+                      <span className="shrink-0 text-[10px] text-[#C8A36A]">
+                        {server.status ?? (server.enabled ? "starting" : "disabled")}
+                        {server.latencyMs !== undefined ? ` · ${server.latencyMs}ms` : ""}
+                      </span>
                     </div>
                     <p className="mt-1 truncate font-mono text-[10px] text-[#C4BAA6]/70">{server.url}</p>
+                    {server.healthError ? (
+                      <p className="mt-1 text-[10px] text-red-300">{server.healthError}</p>
+                    ) : null}
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <button type="button" disabled={!connected} onClick={() => manageMcp({ type: "mcp_set_enabled", name: server.name, enabled: !server.enabled })} className="text-[11px] text-[#C8A36A]">{server.enabled ? "Disable" : "Enable"}</button>
+                      <button type="button" disabled={!connected} onClick={() => manageMcp({ type: "mcp_probe", name: server.name })} className="text-[11px] text-[#C4BAA6] hover:text-[#F7F4EC]">Test</button>
                       <button type="button" disabled={!connected} onClick={() => { if (window.confirm(`Remove MCP server “${server.name}”?`)) manageMcp({ type: "mcp_remove", name: server.name }); }} className="text-[11px] text-red-300">Remove</button>
                     </div>
                   </div>
@@ -815,7 +1082,6 @@ function App() {
               </button>
               <span className="min-w-0 truncate font-mono text-[10px] text-[#C4BAA6]/75">{workspacePath}</span>
             </div>
-            {error ? <p role="alert" className="mx-2 mb-2 rounded-md border border-red-500/25 bg-red-500/10 px-2 py-1.5 text-[10px] text-red-200">{error}</p> : null}
             <div className="max-h-56 space-y-0.5 overflow-y-auto px-1">
               {workspaceEntries.length === 0 ? (
                 <p className="px-3 py-2 text-[11px] text-[#C4BAA6]/60">This folder is empty.</p>
@@ -895,7 +1161,7 @@ function App() {
               ) : null}
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-[#C4BAA6]">
-                  Session: <strong className="text-[#F7F4EC]">{session}</strong>
+                  Session: <strong className="text-[#F7F4EC]">{session || "welcome"}</strong>
                 </span>
               </div>
             </div>
@@ -912,6 +1178,7 @@ function App() {
               </button>
 
               <span
+                aria-live="polite"
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
                   connected
                     ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
@@ -934,10 +1201,34 @@ function App() {
             </div>
           </div>
 
-          <div className="mizan-file-tabs mt-3" role="tablist" aria-label="Open workspace files">
-            <button type="button" role="tab" aria-selected={activeTab === "chat"} onClick={() => setActiveTab("chat")} className={"mizan-file-tab " + (activeTab === "chat" ? "is-active" : "")}>
+          <div className="mizan-file-tabs mt-3" role="tablist" aria-label="Workspace and diagnostic views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "chat"}
+              onClick={() => setActiveTab("chat")}
+              className={"mizan-file-tab " + (activeTab === "chat" ? "is-active" : "")}
+            >
               <BrainIcon size={14} />
               <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "diagnostics"}
+              onClick={() => {
+                setActiveTab("diagnostics");
+                refreshDiagnostics(false);
+              }}
+              className={"mizan-file-tab " + (activeTab === "diagnostics" ? "is-active" : "")}
+            >
+              <ShieldCheckIcon size={14} />
+              <span>Diagnostics & Voice</span>
+              {diagnostics?.bottlenecks.length ? (
+                <span className="rounded-full bg-red-500/25 px-1.5 py-0.5 text-[10px] text-red-200">
+                  {diagnostics.bottlenecks.length}
+                </span>
+              ) : null}
             </button>
             {fileTabs.map((file) => (
               <div key={file.path} className={"mizan-file-tab-wrap " + (activeTab === file.path ? "is-active" : "")}>
@@ -951,6 +1242,24 @@ function App() {
               </div>
             ))}
           </div>
+
+          {/* Global Center-Viewport Error Banner */}
+          {error ? (
+            <div
+              role="alert"
+              className="mx-auto mt-3 flex max-w-3xl items-center justify-between gap-3 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-2.5 text-xs text-red-200"
+            >
+              <span>{error}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={clearError}
+                className="rounded p-1 text-red-200 hover:bg-red-500/20"
+              >
+                <XIcon size={13} />
+              </button>
+            </div>
+          ) : null}
 
           {/* Collapsible Model Router Drawer */}
           {modelSettingsOpen && routerConfig ? (
@@ -1022,10 +1331,288 @@ function App() {
           ) : null}
         </header>
 
-        {/* Main Body: File tabs and the active chat share one workspace surface. */}
-        {activeTab !== "chat" ? (
+        {/* Center Viewport: Diagnostics & Voice Panel, File Viewer, or Chat */}
+        {activeTab === "diagnostics" ? (
           <>
-          <main className="mizan-file-viewer min-h-0 flex-1 overflow-hidden px-4 pb-3 sm:px-6">
+            <main
+              role="tabpanel"
+              aria-label="Diagnostics and Voice Agent Control Panel"
+              className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6"
+            >
+              <div className="mx-auto max-w-3xl space-y-4">
+                {/* Header Card */}
+                <section className="rounded-xl border border-[#C8A36A]/30 bg-[#082840]/55 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-[#F7F4EC]">
+                        Mizan System Diagnostics & Voice Agent Control
+                      </h2>
+                      <p className="text-xs text-[#C4BAA6]">
+                        Phase: <strong className="font-mono text-[#C8A36A]">{diagnostics?.adaptiveSummary.currentPhase ?? "DISCOVERY_INSPECT"}</strong>
+                        {" · "}
+                        Learned Adaptations: <strong className="text-[#F7F4EC]">{diagnostics?.adaptiveSummary.learnedAdaptationsCount ?? 0}</strong>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={
+                          diagnostics?.overallStatus === "critical"
+                            ? "destructive"
+                            : "secondary"
+                        }
+                      >
+                        {diagnostics?.overallStatus?.toUpperCase() ?? "CHECKING"}
+                      </Badge>
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        onClick={() => refreshDiagnostics(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-3 py-1.5 text-xs font-semibold text-[#F7F4EC] hover:bg-[#C8A36A]/25"
+                      >
+                        <RefreshIcon size={13} />
+                        <span>Probe All</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Mizan Voice Agent (mizan-consult) Internal Worker Panel */}
+                <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <PlugsIcon size={16} className="text-[#C8A36A]" />
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                        Mizan Voice Agent Worker (mizan-consult · Internal)
+                      </h3>
+                    </div>
+                    <span className="font-mono text-[11px] text-[#C4BAA6]">
+                      Mode: {diagnostics?.voiceAgent.connectionMode ?? "unconfigured"}
+                      {diagnostics?.voiceAgent.latencyMs != null
+                        ? ` (${diagnostics.voiceAgent.latencyMs}ms)`
+                        : ""}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#F7F4EC]">
+                    {diagnostics?.voiceAgent.statusText ??
+                      "Click Probe All to check the internal Mizan Voice Agent worker."}
+                  </p>
+
+                  {/* Interactive Call & Guard Log Correlator */}
+                  <div className="rounded-lg border border-[#C8A36A]/20 bg-[#082840]/35 p-3 space-y-2.5">
+                    <p className="text-[11px] font-semibold text-[#C4BAA6]">
+                      Collaborative Call & Output-Guard Log Correlator
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 text-xs">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] text-[#C4BAA6]">Call ID</span>
+                        <input
+                          value={voiceCallId}
+                          onChange={(e) => setVoiceCallId(e.target.value)}
+                          className="rounded border border-[#C8A36A]/25 bg-[#07111A] px-2 py-1 font-mono text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] text-[#C4BAA6]">Honorific Hits</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={voiceHonorifics}
+                          onChange={(e) => setVoiceHonorifics(Number(e.target.value))}
+                          className="rounded border border-[#C8A36A]/25 bg-[#07111A] px-2 py-1 font-mono text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] text-[#C4BAA6]">MSA Hits</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={voiceMsaHits}
+                          onChange={(e) => setVoiceMsaHits(Number(e.target.value))}
+                          className="rounded border border-[#C8A36A]/25 bg-[#07111A] px-2 py-1 font-mono text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] text-[#C4BAA6]">LLM Errors</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={voiceLlmErrors}
+                          onChange={(e) => setVoiceLlmErrors(Number(e.target.value))}
+                          className="rounded border border-[#C8A36A]/25 bg-[#07111A] px-2 py-1 font-mono text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] text-[#C4BAA6]">Turns</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={voiceTurns}
+                          onChange={(e) => setVoiceTurns(Number(e.target.value))}
+                          className="rounded border border-[#C8A36A]/25 bg-[#07111A] px-2 py-1 font-mono text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <label className="flex items-center gap-1.5 text-xs text-[#C4BAA6]">
+                        <input
+                          type="checkbox"
+                          checked={voiceResolved}
+                          onChange={(e) => setVoiceResolved(e.target.checked)}
+                          className="accent-[#C8A36A]"
+                        />
+                        <span>Intent Resolved</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() =>
+                            correlateVoiceCall({
+                              callId: voiceCallId,
+                              honorificHits: voiceHonorifics,
+                              msaHits: voiceMsaHits,
+                              llmErrors: voiceLlmErrors,
+                              totalTurns: voiceTurns,
+                              intentResolved: voiceResolved
+                            })
+                          }
+                          className="rounded-lg border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-3 py-1 text-xs font-semibold text-[#F7F4EC] hover:bg-[#C8A36A]/25"
+                        >
+                          Correlate Call Logs
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab("chat");
+                            setPrompt(
+                              `Use invoke_subagent with role 'voice_diagnostics' to analyze call ${voiceCallId} (honorificHits=${voiceHonorifics}, msaHits=${voiceMsaHits}, llmErrors=${voiceLlmErrors}, turns=${voiceTurns}, resolved=${voiceResolved}).`
+                            );
+                          }}
+                          className="rounded-lg border border-[#C8A36A]/30 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]"
+                        >
+                          Send to Subagent in Chat
+                        </button>
+                      </div>
+                    </div>
+
+                    {voiceCorrelation ? (
+                      <div className="mt-2 rounded-lg border border-[#C8A36A]/25 bg-[#07111A] p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-semibold text-[#C8A36A]">
+                            Correlation · {voiceCorrelation.callId}
+                          </span>
+                          <Badge
+                            variant={
+                              voiceCorrelation.severity === "critical"
+                                ? "destructive"
+                                : "secondary"
+                            }
+                          >
+                            {voiceCorrelation.severity}
+                          </Badge>
+                        </div>
+                        <ul className="list-disc pl-4 space-y-1 text-[#F7F4EC]">
+                          {voiceCorrelation.rootCauses.map((cause, idx) => (
+                            <li key={idx}>{cause}</li>
+                          ))}
+                        </ul>
+                        <p className="text-[11px] text-[#C4BAA6]">
+                          <strong>Action:</strong>{" "}
+                          {voiceCorrelation.recommendations.join(" ")}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+
+                {/* Configuration & Dependency Conflict Matrix */}
+                <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                    Configuration & Binding Conflict Audit
+                  </h3>
+                  <div className="space-y-2">
+                    {(diagnostics?.configAudit ?? []).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-col gap-1 rounded-lg border border-[#C8A36A]/15 bg-[#082840]/35 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#F7F4EC]">
+                            {item.component}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                              item.status === "ok"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : item.status === "conflict"
+                                  ? "bg-red-500/20 text-red-300"
+                                  : "bg-[#C8A36A]/20 text-[#C8A36A]"
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="text-[#C4BAA6]">{item.summary}</p>
+                        {item.remediation ? (
+                          <p className="font-mono text-[11px] text-[#C8A36A]">
+                            Fix: {item.remediation}
+                          </p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Bottleneck & Latency Percentiles (p50 / p95 / p99) */}
+                <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-2.5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                    Bottleneck & Latency Telemetry (Zero-Timer Sliding Window)
+                  </h3>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(diagnostics?.metrics ?? []).map((metric) => (
+                      <div
+                        key={metric.category}
+                        className={`rounded-lg border p-3 text-xs ${
+                          metric.bottleneckDetected
+                            ? "border-red-500/40 bg-red-500/10"
+                            : "border-[#C8A36A]/15 bg-[#082840]/35"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-semibold text-[#F7F4EC]">
+                            {metric.category}
+                          </span>
+                          <span className="font-mono text-[11px] text-[#C4BAA6]">
+                            {metric.count} ops · {Math.round(metric.errorRate * 100)}% err
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[#C8A36A]">
+                          <span>p50: {metric.p50Ms}ms</span>
+                          <span>p95: {metric.p95Ms}ms</span>
+                          <span>p99: {metric.p99Ms}ms</span>
+                        </div>
+                        {metric.bottleneckReason ? (
+                          <p className="mt-1 text-[11px] text-red-300">
+                            Bottleneck: {metric.bottleneckReason}
+                          </p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            </main>
+            <div className="shrink-0 px-4 pt-2 pb-1">
+              <div className="mx-auto max-w-3xl">{renderComposer()}</div>
+            </div>
+          </>
+        ) : activeTab !== "chat" ? (
+          <>
+          <main
+            role="tabpanel"
+            aria-label="Workspace file viewer"
+            className="mizan-file-viewer min-h-0 flex-1 overflow-hidden px-4 pb-3 sm:px-6"
+          >
             {activeFile ? (
               <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/80">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C8A36A]/20 px-4 py-3">
@@ -1046,9 +1633,13 @@ function App() {
           </div>
           </>
         ) : empty ? (
-          <main className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12">
+          <main
+            role="tabpanel"
+            aria-label="Welcome and composer"
+            className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-12"
+          >
             <div className="w-full max-w-3xl">
-              {/* Centered Brand Title (KIMI style -> MIZAN) */}
+              {/* Centered Brand Title */}
               <div className="mizan-hero-wordmark">
                 <ScalesIcon
                   size={40}
@@ -1080,10 +1671,19 @@ function App() {
           </main>
         ) : (
           <>
-            <main className="mizan-chat-transcript min-h-0 flex-1 overflow-y-auto">
+            <main
+              role="tabpanel"
+              aria-label="Conversation transcript"
+              className="mizan-chat-transcript min-h-0 flex-1 overflow-y-auto"
+            >
               <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
                 {visible.map((message) => (
-                  <Message key={message.id} message={message} live={live} />
+                  <Message
+                    key={message.id}
+                    message={message}
+                    live={live}
+                    onQuickReply={handleQuickReply}
+                  />
                 ))}
 
                 {unseen.map(([id, text]) => (
@@ -1125,15 +1725,6 @@ function App() {
                   </p>
                 ) : null}
 
-                {error ? (
-                  <div
-                    role="alert"
-                    className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300"
-                  >
-                    {error}
-                  </div>
-                ) : null}
-
                 <div ref={endRef} />
               </div>
             </main>
@@ -1144,7 +1735,7 @@ function App() {
           </>
         )}
 
-        {/* Footer (Kimi Style Bottom Legal / Attribution Bar) */}
+        {/* Footer */}
         <footer className="shrink-0 px-5 py-2.5 text-center">
           <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#C4BAA6]/70">
             <span>Mizan Consult AI Coding Harness · Safe Frame Protected</span>

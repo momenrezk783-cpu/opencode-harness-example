@@ -7,10 +7,16 @@ import { useAgent } from "agents/react";
 import { useCallback, useState } from "react";
 import type {
   ClientMessage,
+  McpServerView,
   ModelRouterState,
   ServerMessage
 } from "./protocol";
 import type { ModelRouterPatch } from "./model-router";
+import type {
+  DiagnosticsReport,
+  VoiceCallCorrelationReport,
+  VoiceCallDiagnosticInput
+} from "./diagnostics";
 
 export type ConnectionStatus = "connecting" | "open" | "closed";
 
@@ -71,7 +77,9 @@ type State = {
   readonly pending: readonly OpenCodePendingOperation[];
   readonly sessions: readonly OpenCodeSessionInfo[];
   readonly modelRouter: ModelRouterState | undefined;
-  readonly mcpServers: readonly { name: string; url: string; enabled: boolean; status?: string }[];
+  readonly mcpServers: readonly McpServerView[];
+  readonly diagnostics: DiagnosticsReport | undefined;
+  readonly voiceCorrelation: VoiceCallCorrelationReport | undefined;
   readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
   readonly workspacePath: string;
   readonly workspaceFile: { path: string; content: string; size: number; modifiedAt: number } | undefined;
@@ -88,6 +96,8 @@ const INITIAL_STATE: State = {
   sessions: [],
   modelRouter: undefined,
   mcpServers: [],
+  diagnostics: undefined,
+  voiceCorrelation: undefined,
   workspaceEntries: [],
   workspacePath: "/workspace",
   workspaceFile: undefined,
@@ -159,6 +169,15 @@ export function useOpenCodeSession(
           return;
         case "mcp_state":
           setState((current) => ({ ...current, mcpServers: message.servers }));
+          return;
+        case "diagnostics_state":
+          setState((current) => ({
+            ...current,
+            diagnostics: message.report,
+            ...(message.voiceCorrelation
+              ? { voiceCorrelation: message.voiceCorrelation }
+              : {})
+          }));
           return;
         case "workspace_files":
           setState((current) => ({
@@ -273,8 +292,24 @@ export function useOpenCodeSession(
   );
 
   const manageMcp = useCallback(
-    (message: Extract<ClientMessage, { type: "mcp_list" | "mcp_add" | "mcp_set_enabled" | "mcp_remove" }>) =>
-      send({ ...message, id: crypto.randomUUID() }),
+    (
+      message: Extract<
+        ClientMessage,
+        { type: "mcp_list" | "mcp_add" | "mcp_set_enabled" | "mcp_remove" | "mcp_probe" }
+      >
+    ) => send({ ...message, id: crypto.randomUUID() }),
+    [send]
+  );
+
+  const refreshDiagnostics = useCallback(
+    (probeVoice = false) =>
+      send({ type: "diagnostics_get", id: crypto.randomUUID(), probeVoice }),
+    [send]
+  );
+
+  const correlateVoiceCall = useCallback(
+    (payload: VoiceCallDiagnosticInput) =>
+      send({ type: "voice_correlate", id: crypto.randomUUID(), payload }),
     [send]
   );
 
@@ -357,5 +392,22 @@ export function useOpenCodeSession(
     }));
   }, []);
 
-  return { ...state, submit, abort, create, setModelPolicy, manageMcp, browseWorkspace, openWorkspaceFile, fail };
+  const clearError = useCallback(() => {
+    setState((current) => ({ ...current, error: undefined }));
+  }, []);
+
+  return {
+    ...state,
+    submit,
+    abort,
+    create,
+    setModelPolicy,
+    manageMcp,
+    refreshDiagnostics,
+    correlateVoiceCall,
+    browseWorkspace,
+    openWorkspaceFile,
+    fail,
+    clearError
+  };
 }

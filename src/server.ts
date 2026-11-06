@@ -20,11 +20,26 @@ import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
 import { createMizanMcpPlugin, MizanMcpManager } from "./mcp";
+import {
+  ADAPTIVE_LEARNINGS_STORAGE_KEY,
+  createAdaptivePromptPlugin,
+  newAdaptiveSessionState,
+  type CodingLearning
+} from "./adaptive-prompt";
+import {
+  auditConfigConflicts,
+  correlateVoiceCallDiagnostics,
+  createDiagnosticsPlugin,
+  MizanDiagnosticsEngine
+} from "./diagnostics";
+import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
   // Model routing keeps provider registration separate from session lifecycle.
   modelRouter = createModelRouter(this.env.AI);
+  readonly adaptiveState = newAdaptiveSessionState();
+  readonly diagnostics = new MizanDiagnosticsEngine(this.env);
   // Files in the object's own storage. `exec` runs JavaScript in a Worker
   // Loader isolate with no network of its own. `git` turns on
   // `workspace.git`, which `ws:git` uses to clone over HTTPS from the host.
@@ -44,7 +59,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
       })
     ]
   });
-  readonly mcp = new MizanMcpManager(this.ctx.storage as never);
+  readonly mcp = new MizanMcpManager(this.ctx.storage as never, this.diagnostics);
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
       OpenCodeWorkerd.create({
@@ -66,7 +81,23 @@ export class OpenCodeAgent extends DurableObject<Env> {
         },
         plugins: [
           ...this.modelRouter.plugins,
-          workspacePlugin(this.workspace),
+          workspacePlugin(this.workspace, { adaptiveState: this.adaptiveState }),
+          createAdaptivePromptPlugin(this.workspace, this.ctx.storage as never, {
+            sessionState: this.adaptiveState,
+            getWorkspaceContext: () => ({
+              activeModelId: this.modelRouter.activeSelection.modelId,
+              modelPolicy: this.modelRouter.config.policy,
+              linuxSandboxEnabled: Boolean(
+                (this.env as { CODING_AGENT_AUTH_TOKEN?: string }).CODING_AGENT_AUTH_TOKEN?.trim()
+              )
+            })
+          }),
+          createDiagnosticsPlugin(this.diagnostics, {
+            getAdaptiveState: () => this.adaptiveState,
+            getLearnings: async () =>
+              (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
+          }),
+          createSubagentPlugin(this.workspace, this.diagnostics),
           createOperationalToolsPlugin(this.workspace, this.env),
           createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString()),
           createMizanMcpPlugin(this.mcp)
@@ -121,6 +152,37 @@ export class OpenCodeAgent extends DurableObject<Env> {
         await this.workspace.fs.writeFile(path, bytes);
         return { path, size: bytes.byteLength };
       }
+    },
+    {
+      getReport: async (probeVoice = false) => {
+        const learnings =
+          (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
+        return await this.diagnostics.generateReport({
+          adaptiveState: this.adaptiveState,
+          learnings,
+          probeVoice
+        });
+      },
+      correlateVoice: async (payload) => {
+        const learnings =
+          (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
+        const report = await this.diagnostics.generateReport({
+          adaptiveState: this.adaptiveState,
+          learnings,
+          probeVoice: true
+        });
+        const voiceCorrelation = correlateVoiceCallDiagnostics(payload);
+        return { report, voiceCorrelation };
+      },
+      recordRpc: (operation, durationMs, ok, error) => {
+        this.diagnostics.recordSpan({
+          category: "ws_rpc",
+          operation,
+          durationMs,
+          ok,
+          ...(error ? { error } : {})
+        });
+      }
     }
   );
   readonly webSockets = new WebSockets(this.sockets.options());
@@ -174,6 +236,20 @@ export default {
 
       if (url.pathname === "/api/auth" && request.method === "POST") {
         return Response.json({ authenticated: true, mode: "open" });
+      }
+
+      if (url.pathname === "/api/mcp/diagnostics" && (request.method === "GET" || request.method === "POST")) {
+        const configAudit = auditConfigConflicts(env);
+        return Response.json({
+          jsonrpc: "2.0",
+          server: "mizan-opencode-diagnostics-mcp",
+          version: "1.0.0",
+          capabilities: {
+            tools: ["mizan_run_diagnostics", "mizan_voice_diagnostics", "invoke_subagent", "mcp_probe_server"],
+            subagents: Object.keys(SUBAGENT_DEFINITIONS)
+          },
+          configAudit
+        });
       }
 
       if (url.pathname === "/sandbox/run" && request.method === "POST") {

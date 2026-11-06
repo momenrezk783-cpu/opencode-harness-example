@@ -9,11 +9,17 @@ import {
 } from "agents/harness/opencode";
 import type {
   ClientMessage,
+  McpServerView,
   ModelRouterState,
   ServerMessage,
   SessionSnapshot
 } from "./protocol";
 import type { ModelRouterPatch } from "./model-router";
+import type {
+  DiagnosticsReport,
+  VoiceCallCorrelationReport,
+  VoiceCallDiagnosticInput
+} from "./diagnostics";
 
 export interface SessionModelRouterBridge {
   getState(): Promise<ModelRouterState>;
@@ -21,16 +27,26 @@ export interface SessionModelRouterBridge {
 }
 
 export interface SessionMcpBridge {
-  list(): Promise<{ servers: Array<{ name: string; url: string; enabled: boolean; status?: string }> }>;
-  add(name: string, url: string): Promise<void>;
+  list(): Promise<{ servers: Array<McpServerView> }>;
+  add(name: string, url: string, authHeaderEnv?: string): Promise<void>;
   setEnabled(name: string, enabled: boolean): Promise<void>;
   remove(name: string): Promise<void>;
+  probe?(name?: string): Promise<{ servers: Array<McpServerView> }>;
 }
 
 export interface SessionWorkspaceBridge {
   list(path: string): Promise<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>;
   read(path: string): Promise<{ content: string; size: number; modifiedAt: number }>;
   upload(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }>;
+}
+
+export interface SessionDiagnosticsBridge {
+  getReport(probeVoice?: boolean): Promise<DiagnosticsReport>;
+  correlateVoice(payload: VoiceCallDiagnosticInput): Promise<{
+    report: DiagnosticsReport;
+    voiceCorrelation: VoiceCallCorrelationReport;
+  }>;
+  recordRpc?(operation: string, durationMs: number, ok: boolean, error?: string): void;
 }
 
 const MAX_ATTACHMENT_COUNT = 3;
@@ -163,6 +179,7 @@ export class OpenCodeSessionSockets {
   readonly #modelRouter?: SessionModelRouterBridge;
   readonly #mcp?: SessionMcpBridge;
   readonly #workspace?: SessionWorkspaceBridge;
+  readonly #diagnostics?: SessionDiagnosticsBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -176,13 +193,15 @@ export class OpenCodeSessionSockets {
     getWebSockets: (tag?: string) => WebSocket[],
     modelRouter?: SessionModelRouterBridge,
     mcp?: SessionMcpBridge,
-    workspace?: SessionWorkspaceBridge
+    workspace?: SessionWorkspaceBridge,
+    diagnostics?: SessionDiagnosticsBridge
   ) {
     this.#harness = harness;
     this.#getWebSockets = getWebSockets;
     this.#modelRouter = modelRouter;
     this.#mcp = mcp;
     this.#workspace = workspace;
+    this.#diagnostics = diagnostics;
   }
 
   options(): WebSocketsOptions {
@@ -232,21 +251,44 @@ export class OpenCodeSessionSockets {
     }
     send(connection, { type: "hello", session });
     send(connection, { type: "sessions", sessions });
+    const isWelcomeOnly = new URL(ctx.request.url).searchParams.get("welcome") === "1";
     if (this.#mcp) {
-      send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
+      try {
+        send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
+      } catch (error) {
+        console.warn("Initial MCP state load failed on connect", error);
+      }
     }
     if (this.#workspace) {
-      const path = "/workspace";
-      send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
+      try {
+        const path = "/workspace";
+        send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
+      } catch (error) {
+        console.warn("Initial workspace file list failed on connect", error);
+      }
     }
     if (this.#modelRouter) {
-      const routerState = await this.#modelRouter.getState();
-      await this.#harness.session(session).setModel(routerState.activeModel);
-      send(connection, { type: "model_router", ...routerState });
+      try {
+        const routerState = await this.#modelRouter.getState();
+        if (!isWelcomeOnly) {
+          await this.#harness.session(session).setModel(routerState.activeModel);
+        }
+        send(connection, { type: "model_router", ...routerState });
+      } catch (error) {
+        console.warn("Initial model router sync failed on connect", error);
+      }
+    }
+    if (this.#diagnostics) {
+      try {
+        const report = await this.#diagnostics.getReport(false);
+        send(connection, { type: "diagnostics_state", report });
+      } catch (error) {
+        console.warn("Initial diagnostics report failed on connect", error);
+      }
     }
     // The welcome connection loads navigation metadata only. Do not restore
     // the root transcript until the user explicitly chooses a chat.
-    if (new URL(ctx.request.url).searchParams.get("welcome") === "1") return;
+    if (isWelcomeOnly) return;
     const snapshot = await this.#snapshot(session);
     send(connection, { type: "snapshot", ...snapshot });
     if (snapshot.busy) this.#watch(session);
@@ -267,16 +309,29 @@ export class OpenCodeSessionSockets {
       });
       return;
     }
+    const start = performance.now();
     try {
       const result = await this.#dispatch(connection, session, message);
+      this.#diagnostics?.recordRpc?.(
+        `ws:${message.type}`,
+        performance.now() - start,
+        true
+      );
       if (message.id !== undefined) {
         send(connection, { type: "result", id: message.id, result });
       }
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.#diagnostics?.recordRpc?.(
+        `ws:${message.type}`,
+        performance.now() - start,
+        false,
+        msg
+      );
       send(connection, {
         type: "error",
         ...(message.id === undefined ? {} : { id: message.id }),
-        message: error instanceof Error ? error.message : String(error)
+        message: msg
       });
     }
   }
@@ -384,7 +439,11 @@ export class OpenCodeSessionSockets {
         if (typeof message.name !== "string" || typeof message.url !== "string") {
           throw new Error("MCP server name and URL are required");
         }
-        await this.#mcp.add(message.name, message.url);
+        await this.#mcp.add(
+          message.name,
+          message.url,
+          typeof message.authHeaderEnv === "string" ? message.authHeaderEnv : undefined
+        );
         const state = await this.#mcp.list();
         for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
         return state;
@@ -406,6 +465,34 @@ export class OpenCodeSessionSockets {
         const state = await this.#mcp.list();
         for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
         return state;
+      }
+      case "mcp_probe": {
+        if (!this.#mcp?.probe) throw new Error("MCP probe is not configured");
+        const state = await this.#mcp.probe(
+          typeof message.name === "string" ? message.name : undefined
+        );
+        for (const socket of this.#getWebSockets()) send(socket, { type: "mcp_state", ...state });
+        if (this.#diagnostics) {
+          const report = await this.#diagnostics.getReport(false);
+          for (const socket of this.#getWebSockets()) {
+            send(socket, { type: "diagnostics_state", report });
+          }
+        }
+        return state;
+      }
+      case "diagnostics_get": {
+        if (!this.#diagnostics) throw new Error("Diagnostics engine is not configured");
+        const report = await this.#diagnostics.getReport(Boolean(message.probeVoice));
+        send(connection, { type: "diagnostics_state", report });
+        return report;
+      }
+      case "voice_correlate": {
+        if (!this.#diagnostics) throw new Error("Diagnostics engine is not configured");
+        const { report, voiceCorrelation } = await this.#diagnostics.correlateVoice(
+          message.payload ?? {}
+        );
+        send(connection, { type: "diagnostics_state", report, voiceCorrelation });
+        return { report, voiceCorrelation };
       }
       case "resync":
         if (this.#modelRouter) {
