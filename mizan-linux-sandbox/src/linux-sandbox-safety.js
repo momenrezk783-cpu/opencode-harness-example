@@ -2,6 +2,9 @@ export const MAX_LINUX_COMMAND_CHARS = 8_000;
 export const MAX_SYNC_FILES = 200;
 export const MAX_SYNC_FILE_BYTES = 256 * 1024;
 export const MAX_SYNC_TOTAL_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 60;
+export const MIN_COMMAND_TIMEOUT_SECONDS = 5;
+export const MAX_COMMAND_TIMEOUT_SECONDS = 120;
 
 const EXCLUDED_SEGMENTS = new Set([
   ".git", ".wrangler", "node_modules", ".cache", ".next",
@@ -21,6 +24,32 @@ export function validateLinuxCommand(value) {
     throw new Error("Linux command contains an invalid null character.");
   }
   return value;
+}
+
+export function normalizeCommandTimeout(value) {
+  if (value === undefined || value === null) {
+    return DEFAULT_COMMAND_TIMEOUT_SECONDS;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return DEFAULT_COMMAND_TIMEOUT_SECONDS;
+  }
+  return Math.min(
+    MAX_COMMAND_TIMEOUT_SECONDS,
+    Math.max(MIN_COMMAND_TIMEOUT_SECONDS, Math.round(num))
+  );
+}
+
+export function normalizeSandboxCwd(value) {
+  if (value === undefined || value === null || value === "" || value === "/workspace") {
+    return "/workspace";
+  }
+  if (typeof value !== "string" || value.includes("\\") || value.includes("\0")) {
+    throw new Error("Sandbox cwd must be inside /workspace.");
+  }
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (trimmed === "/workspace") return "/workspace";
+  return normalizeSandboxWorkspacePath(trimmed);
 }
 
 export function normalizeSandboxWorkspacePath(value) {

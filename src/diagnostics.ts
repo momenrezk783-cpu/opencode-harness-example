@@ -210,25 +210,16 @@ export function auditConfigConflicts(env: DiagnosticsEnv): ConfigAuditItem[] {
 
   const hasSandboxBinding = Boolean(env.MIZAN_DEV_SANDBOX);
   const hasAuthToken = Boolean(env.CODING_AGENT_AUTH_TOKEN?.trim());
-  if (hasSandboxBinding && !hasAuthToken) {
-    items.push({
-      id: "linux_sandbox_gate",
-      component: "Mizan Linux Sandbox",
-      status: "warning",
-      summary: "MIZAN_DEV_SANDBOX is bound, but CODING_AGENT_AUTH_TOKEN is unset (linux_exec remains gated).",
-      remediation: "Set CODING_AGENT_AUTH_TOKEN if you want to enable container execution."
-    });
-  } else {
-    items.push({
-      id: "linux_sandbox_gate",
-      component: "Mizan Linux Sandbox",
-      status: hasSandboxBinding && hasAuthToken ? "ok" : "warning",
-      summary:
-        hasSandboxBinding && hasAuthToken
-          ? "MIZAN_DEV_SANDBOX and CODING_AGENT_AUTH_TOKEN are configured."
-          : "Linux Sandbox container is not active."
-    });
-  }
+  items.push({
+    id: "linux_sandbox_gate",
+    component: "Mizan Linux Sandbox",
+    status: hasSandboxBinding ? "ok" : "warning",
+    summary: hasSandboxBinding
+      ? `MIZAN_DEV_SANDBOX is active (` +
+        `linux_exec, linux_sync_workspace, linux_sandbox_status registered; ` +
+        `${hasAuthToken ? "token gate active" : "Safe Frame confirmed:true gate active"}).`
+      : "Linux Sandbox container binding (MIZAN_DEV_SANDBOX) is not configured."
+  });
 
   const hasVoiceBinding = Boolean(env.MIZAN_VOICE_AGENT);
   const hasVoiceUrl = Boolean(env.MIZAN_VOICE_AGENT_URL?.trim());

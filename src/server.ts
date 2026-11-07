@@ -87,9 +87,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
             getWorkspaceContext: () => ({
               activeModelId: this.modelRouter.activeSelection.modelId,
               modelPolicy: this.modelRouter.config.policy,
-              linuxSandboxEnabled: Boolean(
-                (this.env as { CODING_AGENT_AUTH_TOKEN?: string }).CODING_AGENT_AUTH_TOKEN?.trim()
-              )
+              linuxSandboxEnabled: Boolean(this.env.MIZAN_DEV_SANDBOX)
             })
           }),
           createDiagnosticsPlugin(this.diagnostics, {
@@ -98,9 +96,15 @@ export class OpenCodeAgent extends DurableObject<Env> {
               (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
           }),
           createSubagentPlugin(this.workspace, this.diagnostics),
-          createOperationalToolsPlugin(this.workspace, this.env),
-          ...(this.env.CODING_AGENT_AUTH_TOKEN?.trim()
-            ? [createLinuxSandboxPlugin(this.env.MIZAN_DEV_SANDBOX, this.ctx.id.toString())]
+          createOperationalToolsPlugin(this.workspace, this.env, this.ctx.id.toString()),
+          ...(this.env.MIZAN_DEV_SANDBOX
+            ? [
+                createLinuxSandboxPlugin(
+                  this.env.MIZAN_DEV_SANDBOX,
+                  this.ctx.id.toString(),
+                  this.workspace as never
+                )
+              ]
             : []),
           createMizanMcpPlugin(this.mcp)
         ]
@@ -318,7 +322,7 @@ export default {
       }
 
       if (url.pathname === "/sandbox/run" && request.method === "POST") {
-        if (!requiredToken || !isAuthorizedRequest(request, requiredToken)) {
+        if (requiredToken && !isAuthorizedRequest(request, requiredToken)) {
           return Response.json({ error: "Unauthorized" }, { status: 401 });
         }
 
@@ -326,6 +330,9 @@ export default {
           command?: string;
           sandboxId?: string;
           confirmed?: boolean;
+          cwd?: string;
+          timeoutSeconds?: number;
+          background?: boolean;
           files?: { path: string; content: string }[];
         };
         if (body.confirmed !== true) {
@@ -347,7 +354,11 @@ export default {
         const stub = env.MIZAN_DEV_SANDBOX.get(
           env.MIZAN_DEV_SANDBOX.idFromName("route:" + body.sandboxId)
         );
-        const result = await stub.runCommand(body.command, body.files ?? []);
+        const result = await stub.runCommand(body.command, body.files ?? [], {
+          cwd: body.cwd,
+          timeoutSeconds: body.timeoutSeconds,
+          background: body.background
+        });
         return Response.json(result);
       }
 

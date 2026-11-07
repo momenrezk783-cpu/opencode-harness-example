@@ -372,7 +372,8 @@ interface DeclaredOperationalTool {
  */
 export function createOperationalToolsPlugin(
   workspace: Workspace,
-  env: OperationalToolsEnv
+  env: OperationalToolsEnv,
+  agentId?: string
 ): Plugin.Plugin {
   const piTools = createPiTools({
     workspace,
@@ -1066,24 +1067,34 @@ export function createOperationalToolsPlugin(
     {
       name: "run_shell_command",
       description:
-        "Run an allowlisted command (`ls`, `cat`, `pwd`, `git`, `npm`, `wrangler`) with mandatory user confirmation (`confirmed: true`) and strict destructive-command blocking.",
+        "Run an allowlisted command (`ls`, `cat`, `pwd`, `find`, `grep`, `head`, `tail`, `wc`, `stat`, `echo`, `git`, `node`, `npm`, `npx`, `python3`, `wrangler`). Read-only inspection commands (`pwd`, `ls`, `cat`, `git status`, `git diff`, `git log`) run immediately; mutating or sandbox commands require `confirmed: true`.",
       parameters: {
         type: "object",
         properties: {
           command: {
             type: "string",
             description:
-              "Command to execute. Must start with an allowlisted command (`ls`, `cat`, `pwd`, `git`, `npm`, `wrangler`)."
+              "Command to execute. Must start with an allowlisted executable."
           },
           cwd: {
             type: "string",
             description:
               "Working directory inside /workspace (defaults to '/workspace')."
           },
+          timeoutSeconds: {
+            type: "number",
+            description:
+              "Optional timeout in seconds (5 to 120, defaults to 60) when delegating to MizanDevSandbox."
+          },
+          background: {
+            type: "boolean",
+            description:
+              "Set true for long-running servers/daemons so they start in background without exitCode 124 timeout."
+          },
           confirmed: {
             type: "boolean",
             description:
-              "Must be true after asking the user for confirmation ('تشغّل / لا' / 'Run / Cancel')."
+              "Required for mutating or container commands (`git clone`, `node`, `npm`, `npx`, `python3`). Not required for read-only `pwd`, `ls`, `cat`, `git status`, `git diff`, `git log`."
           }
         },
         required: ["command"]
@@ -1105,13 +1116,24 @@ export function createOperationalToolsPlugin(
           );
         }
 
-        const gate = requireConfirmation(
-          args.confirmed,
-          `run_shell_command: \`${command.trim()}\` (in ${cwd})`
-        );
-        if (gate) return gate;
-
         const [subcommand, ...rest] = validation.args;
+        const isReadOnlyInspection =
+          validation.executable === "pwd" ||
+          validation.executable === "ls" ||
+          validation.executable === "cat" ||
+          (validation.executable === "git" &&
+            (subcommand === "status" || subcommand === "diff" || subcommand === "log"));
+
+        if (!isReadOnlyInspection) {
+          const gate = requireConfirmation(
+            args.confirmed,
+            `run_shell_command: \`${command.trim()}\` (in ${cwd})`
+          );
+          if (gate) return gate;
+        }
+
+        await workspace.fs.mkdir(cwd, { recursive: true });
+
         switch (validation.executable) {
           case "pwd":
             return cwd;
@@ -1159,25 +1181,112 @@ export function createOperationalToolsPlugin(
                 signal
               );
             }
-            if (subcommand === "clone" && rest[0]) {
-              const targetDir = rest[1]
-                ? rest[1].startsWith("/")
-                  ? rest[1]
-                  : `${cwd.replace(/\/$/, "")}/${rest[1]}`
-                : cwd;
+            if (subcommand === "clone") {
+              // Extract positional URL and optional target directory (skipping flags like --depth 1)
+              const positional: string[] = [];
+              for (let i = 0; i < rest.length; i++) {
+                const tok = rest[i]!;
+                if (tok === "--depth" || tok === "-b" || tok === "--branch") {
+                  i++;
+                  continue;
+                }
+                if (tok.startsWith("-")) continue;
+                positional.push(tok);
+              }
+              const cloneUrl = positional[0];
+              if (!cloneUrl) {
+                throw new Error("`git clone` requires a repository HTTPS URL.");
+              }
+              const repoName =
+                cloneUrl
+                  .replace(/\.git$/i, "")
+                  .split("/")
+                  .filter(Boolean)
+                  .pop() || "repo";
+              const targetDir = positional[1]
+                ? positional[1].startsWith("/")
+                  ? positional[1]
+                  : `${cwd.replace(/\/$/, "")}/${positional[1]}`
+                : `${cwd.replace(/\/$/, "")}/${repoName}`;
+              await workspace.fs.mkdir(targetDir, { recursive: true });
               return await runPiTool(
                 "exec",
                 {
-                  command: `import { clone } from "ws:git"; export default async () => { await clone({ url: ${JSON.stringify(rest[0])}, dir: ${JSON.stringify(targetDir)} }); return "Cloned into " + ${JSON.stringify(targetDir)}; };`
+                  command: `import { clone } from "ws:git"; export default async () => { await clone({ url: ${JSON.stringify(cloneUrl)}, dir: ${JSON.stringify(targetDir)}, depth: 1, singleBranch: true, noTags: true }); return "Cloned (shallow depth=1) into " + ${JSON.stringify(targetDir)}; };`
                 },
                 signal
               );
             }
+            // Fall through to MizanDevSandbox if available for other git commands
+            if (env.MIZAN_DEV_SANDBOX) {
+              const mergedFiles = await collectWorkspaceFiles(workspace as never);
+              const stub = env.MIZAN_DEV_SANDBOX.get(
+                env.MIZAN_DEV_SANDBOX.idFromName("agent:" + (agentId ?? "default"))
+              );
+              const res = await stub.runCommand(command, mergedFiles, {
+                cwd,
+                timeoutSeconds:
+                  typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
+                background: Boolean(args.background)
+              });
+              await applySandboxFilesToWorkspace(workspace as never, res.files);
+              return JSON.stringify(
+                {
+                  status: res.status,
+                  exitCode: res.exitCode,
+                  stdout: res.stdout,
+                  stderr: res.stderr
+                },
+                null,
+                2
+              );
+            }
             return `For remote git branch/commit/PR operations in Workers, use github_create_branch, github_write, github_create_pr, or github_get_diff.`;
           }
+          case "find":
+          case "grep":
+          case "head":
+          case "tail":
+          case "wc":
+          case "stat":
+          case "echo":
+          case "node":
           case "npm":
+          case "npx":
+          case "python3": {
+            if (env.MIZAN_DEV_SANDBOX) {
+              const mergedFiles = await collectWorkspaceFiles(workspace as never);
+              const stub = env.MIZAN_DEV_SANDBOX.get(
+                env.MIZAN_DEV_SANDBOX.idFromName("agent:" + (agentId ?? "default"))
+              );
+              const res = await stub.runCommand(command, mergedFiles, {
+                cwd,
+                timeoutSeconds:
+                  typeof args.timeoutSeconds === "number" ? args.timeoutSeconds : 60,
+                background: Boolean(args.background)
+              });
+              const persisted = await applySandboxFilesToWorkspace(
+                workspace as never,
+                res.files
+              );
+              return JSON.stringify(
+                {
+                  status: res.status,
+                  exitCode: res.exitCode,
+                  timedOut: res.timedOut,
+                  cwd: res.cwd,
+                  stdout: res.stdout,
+                  stderr: res.stderr,
+                  persistedToWorkspaceCount: persisted.length
+                },
+                null,
+                2
+              );
+            }
+            return `MIZAN_DEV_SANDBOX binding is not available; use \`linux_exec\` or \`exec\` tool instead.`;
+          }
           case "wrangler":
-            return `Durable Object isolates do not run local OS processes for \`${validation.executable}\`. Use \`trigger_github_action\` to run CI/CD builds or \`wrangler_deploy\` / \`wrangler_secret_put\` for Cloudflare Worker deployments.`;
+            return `Use \`wrangler_deploy\`, \`wrangler_secret_put\`, or \`trigger_github_action\` for Cloudflare Worker deployments.`;
         }
       }
     },

@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_COMMAND_TIMEOUT_SECONDS,
+  MAX_COMMAND_TIMEOUT_SECONDS,
   MAX_LINUX_COMMAND_CHARS,
   MAX_SYNC_FILE_BYTES,
   MAX_SYNC_TOTAL_BYTES,
+  MIN_COMMAND_TIMEOUT_SECONDS,
+  normalizeCommandTimeout,
+  normalizeSandboxCwd,
   normalizeSandboxWorkspacePath,
   shouldSyncWorkspacePath,
   validateLinuxCommand,
@@ -15,6 +20,17 @@ test("Linux command validation requires bounded non-empty text", () => {
   assert.throws(() => validateLinuxCommand("  "), /non-empty/);
   assert.throws(() => validateLinuxCommand("x".repeat(MAX_LINUX_COMMAND_CHARS + 1)), /character limit/);
   assert.throws(() => validateLinuxCommand("echo\0bad"), /null character/);
+});
+
+test("normalizeCommandTimeout and normalizeSandboxCwd enforce safe bounds", () => {
+  assert.equal(normalizeCommandTimeout(undefined), DEFAULT_COMMAND_TIMEOUT_SECONDS);
+  assert.equal(normalizeCommandTimeout(60), 60);
+  assert.equal(normalizeCommandTimeout(1), MIN_COMMAND_TIMEOUT_SECONDS);
+  assert.equal(normalizeCommandTimeout(999), MAX_COMMAND_TIMEOUT_SECONDS);
+  assert.equal(normalizeSandboxCwd(undefined), "/workspace");
+  assert.equal(normalizeSandboxCwd("/workspace/sub/dir/"), "/workspace/sub/dir");
+  assert.throws(() => normalizeSandboxCwd("/etc"), /inside \/workspace/);
+  assert.throws(() => normalizeSandboxCwd("/workspace/../etc"), /invalid path segment/);
 });
 
 test("sandbox sync paths are confined to workspace and reject traversal", () => {

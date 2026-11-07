@@ -26,17 +26,17 @@ export const SYSTEM = buildDefaultOpenCodeSystemPrompt();
  * The shared `exec` description is written for a choice of shell backends.
  * This Workspace has one JavaScript backend, so say what that is instead.
  */
-const EXEC_DESCRIPTION = `Run JavaScript in the workspace. \`command\` is the source of an ES module, run in a fresh sandboxed isolate with no network access. If the module default-exports a function, it is called with \`input\` and its return value comes back as \`result\`. console.log and console.error go to stdout and stderr. There is no shell, npm or package install: the only imports are these two, plus relative imports of .js files in the workspace.
+const EXEC_DESCRIPTION = `Run JavaScript in the workspace. \`command\` is the source of an ES module, run in a fresh sandboxed V8 isolate (no \`child_process\` or OS shell; for bash, git CLI, node, npm, npx, python3, curl, or jq, use \`linux_exec\` or \`linux_sandbox_status\` instead). If the module default-exports a function, it is called with \`input\` and its return value comes back as \`result\`. console.log and console.error go to stdout and stderr. The available imports in \`exec\` are:
 
 - \`node:fs/promises\`: the workspace files, async only (readFile, writeFile, mkdir, rm, readdir, stat, lstat, access). readFile takes "utf8" for text.
-- \`ws:git\`: git on the workspace, cloning over HTTPS through the host. Each \`dir\` is resolved against the module's working directory, defaults to it, and must stay inside /workspace, so pass the repository's directory. Its exports:
+- \`ws:git\`: git on the workspace, cloning over HTTPS through the host. Always pass an explicit \`dir\` inside \`/workspace\` (e.g. \`"/workspace/repo"\`) and \`depth: 1\` for fast shallow clones:
 
 \`\`\`ts
 function clone(options: {
   url: string; // HTTPS only
-  dir?: string; // working tree to create
+  dir: string; // absolute path inside /workspace, e.g. "/workspace/repo"
   ref?: string; // branch, tag or commit; default: the remote's default branch
-  depth?: number; // shallow clone; default: full history
+  depth?: number; // pass 1 for fast shallow clones
   paths?: string[]; // check out only these paths
   singleBranch?: boolean; // default true
   noTags?: boolean; // default true
@@ -62,11 +62,11 @@ function log(options?: { dir?: string; ref?: string; depth?: number }): Promise<
 Example:
 import { clone, log } from "ws:git";
 export default async function () {
-  await clone({ url: "https://github.com/octocat/Hello-World", dir: "/workspace/hello", depth: 5 });
-  return (await log({ dir: "/workspace/hello" })).map((c) => \`\${c.oid.slice(0, 7)} \${c.message.split("\\n")[0]}\`);
+  await clone({ url: "https://github.com/octocat/Hello-World", dir: "/workspace/hello", depth: 1 });
+  return (await log({ dir: "/workspace/hello", depth: 5 })).map((c) => \`\${c.oid.slice(0, 7)} \${c.message.split("\\n")[0]}\`);
 }
 
-Prefer the read, write and edit tools for plain file changes.`;
+Prefer \`read\`, \`write\`, and \`edit\` for plain file changes, and prefer \`linux_exec\` when you need a real Linux container shell.`;
 
 const COMMAND_DESCRIPTION =
   "ES module source to run. Default-export a function to receive `input` and return a result.";

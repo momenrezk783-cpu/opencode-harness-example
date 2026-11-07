@@ -4,18 +4,30 @@ import {
   MAX_SYNC_FILES,
   MAX_SYNC_FILE_BYTES,
   MAX_SYNC_TOTAL_BYTES,
+  normalizeCommandTimeout,
+  normalizeSandboxCwd,
   shouldSyncWorkspacePath,
   validateLinuxCommand,
   validateWorkspaceFiles
 } from "./linux-sandbox-safety.js";
 
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
-const COMMAND_TIMEOUT_SECONDS = 20;
-const MAX_OUTPUT_CHARS = 12_000;
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_OUTPUT_CHARS = 16_000;
 
-type WorkspaceFile = { path: string; content: string };
-type SandboxRunResult = {
+export type WorkspaceFile = { path: string; content: string };
+
+export type SandboxRunOptions = {
+  timeoutSeconds?: number;
+  cwd?: string;
+  background?: boolean;
+};
+
+export type SandboxRunResult = {
+  status: "ok" | "non_zero_exit" | "timed_out" | "background_started";
   exitCode: number;
+  timedOut: boolean;
+  timeoutSeconds: number;
+  cwd: string;
   stdout: string;
   stderr: string;
   files: WorkspaceFile[];
@@ -47,7 +59,10 @@ export class MizanDevSandbox extends DurableObject<Env> {
       this.#container.start({
         image: this.#container.images.workspace,
         instance: "basic",
-        enableInternet: false
+        // Outbound internet is enabled inside the isolated microVM so git clone,
+        // npm, npx, and curl work without hanging. Worker secrets are never passed
+        // into the container and shouldSyncWorkspacePath strips all secret files.
+        enableInternet: true
       });
     }
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
@@ -118,38 +133,160 @@ export class MizanDevSandbox extends DurableObject<Env> {
     return { files, skippedFiles };
   }
 
-  async runCommand(commandValue: unknown, incomingFilesValue: unknown): Promise<SandboxRunResult> {
+  async syncWorkspace(incomingFilesValue: unknown): Promise<{
+    files: WorkspaceFile[];
+    syncedFiles: number;
+    skippedFiles: number;
+  }> {
+    return this.withLock(async () => {
+      const incomingFiles = validateWorkspaceFiles(incomingFilesValue ?? []);
+      await this.ensureRunning();
+      if (incomingFiles.length > 0) {
+        await this.writeWorkspace(incomingFiles);
+      }
+      const synced = await this.readWorkspace();
+      return {
+        files: synced.files,
+        syncedFiles: synced.files.length,
+        skippedFiles: synced.skippedFiles
+      };
+    });
+  }
+
+  async getStatus(): Promise<{
+    running: boolean;
+    cwd: string;
+    defaultTimeoutSeconds: number;
+    maxTimeoutSeconds: number;
+    internetEnabled: boolean;
+    versions: string;
+    syncedFiles: number;
+    skippedFiles: number;
+    files: string[];
+  }> {
+    return this.withLock(async () => {
+      await this.ensureRunning();
+      const proc = await this.#container.exec(
+        [
+          "/bin/bash",
+          "-lc",
+          "echo \"node: $(node -v 2>/dev/null || echo n/a), npm: $(npm -v 2>/dev/null || echo n/a), git: $(git --version 2>/dev/null || echo n/a), python3: $(python3 --version 2>/dev/null || echo n/a)\""
+        ],
+        { cwd: "/workspace" }
+      );
+      const out = await proc.output();
+      const versions = new TextDecoder().decode(out.stdout).trim();
+      const synced = await this.readWorkspace();
+      return {
+        running: true,
+        cwd: "/workspace",
+        defaultTimeoutSeconds: 60,
+        maxTimeoutSeconds: 120,
+        internetEnabled: true,
+        versions,
+        syncedFiles: synced.files.length,
+        skippedFiles: synced.skippedFiles,
+        files: synced.files.map((f) => f.path)
+      };
+    });
+  }
+
+  async runCommand(
+    commandValue: unknown,
+    incomingFilesValue: unknown,
+    optionsValue?: unknown
+  ): Promise<SandboxRunResult> {
     return this.withLock(async () => {
       const command = validateLinuxCommand(commandValue);
-      const incomingFiles = validateWorkspaceFiles(incomingFilesValue);
+      const incomingFiles = validateWorkspaceFiles(incomingFilesValue ?? []);
+      const rawOpts =
+        typeof optionsValue === "object" && optionsValue !== null
+          ? (optionsValue as SandboxRunOptions)
+          : {};
+      const timeoutSeconds = normalizeCommandTimeout(rawOpts.timeoutSeconds);
+      const cwd = normalizeSandboxCwd(rawOpts.cwd);
+      const background = Boolean(rawOpts.background);
+
       await this.ensureRunning();
+      await this.#files.mkdir(cwd, { recursive: true });
       await this.writeWorkspace(incomingFiles);
 
       const outputPrefix = "/tmp/mizan-linux-" + crypto.randomUUID();
       const stdoutPath = outputPrefix + ".stdout";
       const stderrPath = outputPrefix + ".stderr";
-      const wrapper = [
-        "set +e",
-        "/bin/bash -lc \"$1\" > \"$2\" 2> \"$3\"",
-        "status=$?",
-        "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$2\"",
-        "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$3\" >&2",
-        "/bin/rm -f \"$2\" \"$3\"",
-        "exit \"$status\""
+
+      const envHeader = [
+        "export CI=true",
+        "export DEBIAN_FRONTEND=noninteractive",
+        "export GIT_TERMINAL_PROMPT=0",
+        "export npm_config_yes=true"
       ].join("\n");
-      const process = await this.#container.exec([
-        "/usr/bin/timeout", "-k", "3s", COMMAND_TIMEOUT_SECONDS + "s",
-        "/bin/bash", "-lc", wrapper, "mizan-linux-wrapper", command, stdoutPath, stderrPath
-      ], { cwd: "/workspace" });
+
+      const wrapper = background
+        ? [
+            "set +e",
+            envHeader,
+            "nohup /bin/bash -lc \"$1\" < /dev/null > \"$2\" 2> \"$3\" &",
+            "bg_pid=$!",
+            "sleep 1.5",
+            "echo \"[MizanDevSandbox] Started background process PID $bg_pid\"",
+            "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$2\"",
+            "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$3\" >&2",
+            "exit 0"
+          ].join("\n")
+        : [
+            "set +e",
+            envHeader,
+            "/bin/bash -lc \"$1\" < /dev/null > \"$2\" 2> \"$3\"",
+            "status=$?",
+            "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$2\"",
+            "/usr/bin/tail -c " + MAX_OUTPUT_CHARS + " \"$3\" >&2",
+            "/bin/rm -f \"$2\" \"$3\"",
+            "exit \"$status\""
+          ].join("\n");
+
+      const process = await this.#container.exec(
+        [
+          "/usr/bin/timeout",
+          "-k",
+          "3s",
+          timeoutSeconds + "s",
+          "/bin/bash",
+          "-lc",
+          wrapper,
+          "mizan-linux-wrapper",
+          command,
+          stdoutPath,
+          stderrPath
+        ],
+        { cwd }
+      );
       const output = await process.output();
       const decoder = new TextDecoder();
       const stdout = decoder.decode(output.stdout);
-      const stderr = decoder.decode(output.stderr);
+      let stderr = decoder.decode(output.stderr);
+      const timedOut = output.exitCode === 124;
+      if (timedOut) {
+        const hint = `[MizanDevSandbox] Command timed out after ${timeoutSeconds}s (exitCode 124). Pass a higher timeoutSeconds (up to 120) for slow clone/install operations, or set background: true for long-running servers/daemons.`;
+        stderr = stderr ? `${stderr.trimEnd()}\n${hint}` : hint;
+      }
 
       // Persist text-file changes back into the existing Durable Object workspace.
       const synced = await this.readWorkspace();
+      const status: SandboxRunResult["status"] = background
+        ? "background_started"
+        : timedOut
+          ? "timed_out"
+          : output.exitCode === 0
+            ? "ok"
+            : "non_zero_exit";
+
       return {
+        status,
         exitCode: output.exitCode,
+        timedOut,
+        timeoutSeconds,
+        cwd,
         stdout: stdout.slice(0, MAX_OUTPUT_CHARS),
         stderr: stderr.slice(0, MAX_OUTPUT_CHARS),
         files: synced.files,

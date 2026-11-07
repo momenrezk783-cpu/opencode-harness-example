@@ -374,3 +374,135 @@ test("MizanMcpManager validates SSRF rules, binds {env:...} headers, and probes 
   assert.equal(addedMcpTools.has("mcp_list_servers"), true);
   assert.equal(addedMcpTools.has("mcp_probe_server"), true);
 });
+
+test("createLinuxSandboxPlugin syncs /workspace files bidirectionally and returns CONFIRMATION_REQUIRED when unconfirmed", async () => {
+  const { createLinuxSandboxPlugin } = await import("../linux-exec.ts");
+
+  const workspaceMap = new Map([
+    ["/workspace/hello.txt", "from-durable-object"]
+  ]);
+
+  const mockWorkspace = {
+    fs: {
+      async readdir(dir) {
+        if (dir === "/workspace") {
+          return [{ name: "hello.txt", isDirectory: false, isFile: true }];
+        }
+        return [];
+      },
+      async stat(path) {
+        const val = workspaceMap.get(path) ?? "";
+        return { isDirectory: false, isFile: true, size: val.length };
+      },
+      async readFile(path) {
+        return workspaceMap.get(path) ?? "";
+      },
+      async mkdir() {},
+      async writeFile(path, content) {
+        workspaceMap.set(path, String(content));
+      }
+    }
+  };
+
+  let receivedFiles = [];
+  let receivedOpts = {};
+  const mockNamespace = {
+    idFromName(name) {
+      return name;
+    },
+    get() {
+      return {
+        async getStatus() {
+          return {
+            running: true,
+            cwd: "/workspace",
+            defaultTimeoutSeconds: 60,
+            maxTimeoutSeconds: 120,
+            internetEnabled: true,
+            versions: "node: v22.0.0, git: 2.47.0",
+            syncedFiles: 1,
+            skippedFiles: 0,
+            files: ["/workspace/hello.txt"]
+          };
+        },
+        async syncWorkspace(incoming) {
+          receivedFiles = incoming;
+          return {
+            files: [
+              ...incoming,
+              { path: "/workspace/created-in-container.txt", content: "from-container" }
+            ],
+            syncedFiles: 2,
+            skippedFiles: 0
+          };
+        },
+        async runCommand(command, incoming, opts) {
+          receivedFiles = incoming;
+          receivedOpts = opts;
+          return {
+            status: "ok",
+            exitCode: 0,
+            timedOut: false,
+            timeoutSeconds: opts?.timeoutSeconds ?? 60,
+            cwd: opts?.cwd ?? "/workspace",
+            stdout: `ran: ${command}`,
+            stderr: "",
+            files: [
+              ...incoming,
+              { path: "/workspace/output.txt", content: "generated-by-linux-exec" }
+            ],
+            syncedFiles: 2,
+            skippedFiles: 0
+          };
+        }
+      };
+    }
+  };
+
+  const tools = new Map();
+  const plugin = createLinuxSandboxPlugin(mockNamespace, "agent-123", mockWorkspace);
+  await plugin.setup({
+    tool: {
+      async transform(cb) {
+        cb({
+          add(def) {
+            tools.set(def.name, def);
+          }
+        });
+      }
+    }
+  });
+
+  assert.equal(tools.has("linux_exec"), true);
+  assert.equal(tools.has("linux_sync_workspace"), true);
+  assert.equal(tools.has("linux_sandbox_status"), true);
+
+  // 1. Read-only status requires no confirmation
+  const statusRes = await tools.get("linux_sandbox_status").execute({});
+  const statusJson = JSON.parse(statusRes.content);
+  assert.equal(statusJson.internetEnabled, true);
+  assert.equal(statusJson.defaultTimeoutSeconds, 60);
+
+  // 2. Unconfirmed linux_exec returns CONFIRMATION_REQUIRED instead of throwing
+  const gateRes = await tools.get("linux_exec").execute({
+    command: "git clone https://github.com/octocat/Hello-World.git",
+    confirmed: false
+  });
+  assert.match(gateRes.content, /CONFIRMATION_REQUIRED \(Safe Frame\)/);
+
+  // 3. Confirmed linux_exec syncs /workspace -> container and persists container -> /workspace
+  const execRes = await tools.get("linux_exec").execute({
+    command: "npm test",
+    confirmed: true,
+    cwd: "/workspace/app",
+    timeoutSeconds: 90,
+    background: false
+  });
+  const execJson = JSON.parse(execRes.content);
+  assert.equal(execJson.status, "ok");
+  assert.equal(execJson.exitCode, 0);
+  assert.equal(receivedFiles.some((f) => f.path === "/workspace/hello.txt"), true);
+  assert.equal(receivedOpts.timeoutSeconds, 90);
+  assert.equal(receivedOpts.cwd, "/workspace/app");
+  assert.equal(workspaceMap.get("/workspace/output.txt"), "generated-by-linux-exec");
+});
