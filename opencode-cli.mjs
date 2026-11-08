@@ -3,7 +3,8 @@
  * Terminal CLI Client for `opencode-harness-example` on Cloudflare Workers
  * Worker URL: https://opencode-harness-example.momenrezk783.workers.dev
  *
- * Requires Node.js v22+ (built-in global WebSocket supports a headers option).
+ * Works on Node.js v18+. Uses the global WebSocket when available (Node 21+),
+ * otherwise falls back to the `ws` package.
  *
  * Usage:
  *   export CODING_AGENT_AUTH_TOKEN="your_secret_token"
@@ -14,6 +15,9 @@
 
 import readline from "node:readline";
 import process from "node:process";
+
+const WebSocketImpl =
+  globalThis.WebSocket ?? (await import("ws")).default;
 
 const DEFAULT_WORKER_URL = "https://opencode-harness-example.momenrezk783.workers.dev";
 const WORKER_URL = (process.env.OPENCODE_WORKER_URL || DEFAULT_WORKER_URL).replace(/\/$/, "");
@@ -114,7 +118,7 @@ async function startAgentSession({ singlePrompt = null, initialSession = "" }) {
 
   console.log(`${c.cyan}Connecting to OpenCodeAgent (${wsUrl})...${c.reset}`);
 
-  const ws = new WebSocket(wsUrl, { headers: buildHeaders() });
+  const ws = new WebSocketImpl(wsUrl, { headers: buildHeaders() });
 
   let currentSession = initialSession;
   const printedIds = new Set();
