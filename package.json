@@ -9,7 +9,8 @@
     "build": "vite build",
     "deploy": "vite build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types env.d.ts --include-runtime false"
+    "types": "wrangler types env.d.ts --include-runtime false",
+    "test:mcp": "node --experimental-strip-types --test test/mcp-http.test.mjs"
   },
   "dependencies": {
     "@cloudflare/computer": "^0.8.0",

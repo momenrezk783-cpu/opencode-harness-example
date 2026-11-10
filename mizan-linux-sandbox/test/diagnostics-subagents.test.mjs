@@ -337,7 +337,7 @@ test("MizanMcpManager validates SSRF rules, binds {env:...} headers, and probes 
   const engine = new MizanDiagnosticsEngine({ AI: {}, LOADER: {} });
   const manager = new MizanMcpManager(storage, engine);
 
-  // A brand-new workspace gets the public Microsoft Learn MCP server once.
+  // A brand-new workspace starts with no third-party MCP server seeded.
   const freshStore = new Map();
   const freshManager = new MizanMcpManager({
     async get(k) { return freshStore.get(k); },
@@ -355,11 +355,8 @@ test("MizanMcpManager validates SSRF rules, binds {env:...} headers, and probes 
     },
     async reload() {}
   });
-  assert.equal((await freshManager.list()).servers[0].name, "microsoft-learn");
-  assert.equal(
-    freshEntries.get("mizan-microsoft-learn").url,
-    "https://learn.microsoft.com/api/mcp"
-  );
+  assert.deepEqual((await freshManager.list()).servers, []);
+  assert.equal(freshEntries.size, 0);
 
   // Must NOT throw "#requireApi: MCP manager is not ready" when called before initialize(api) (e.g. on #onConnect while OpenCode is hibernated)
   const initialList = await manager.list();
