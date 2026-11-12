@@ -138,8 +138,12 @@ export class MizanMcpManager {
 
   async initialize(api: McpApi): Promise<void> {
     this.#api = api;
-    this.#servers =
-      (await this.#storage.get<Record<string, StoredMcpServer>>(STORAGE_KEY)) ?? {};
+    const storedServers =
+      await this.#storage.get<Record<string, StoredMcpServer>>(STORAGE_KEY);
+    // Start with no third-party MCP servers. Users explicitly add the remote
+    // services they want; Mizan's own tools are exposed through the local MCP bridge.
+    this.#servers = storedServers ?? {};
+    if (storedServers === undefined) await this.#storage.put(STORAGE_KEY, this.#servers);
     this.#loaded = true;
     await api.transform((editor) => {
       for (const [name] of editor.list()) {
