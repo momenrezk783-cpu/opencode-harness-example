@@ -4,6 +4,7 @@ interface __BaseEnv_Env {
   LOADER: WorkerLoader;
   AI: Ai;
   OpenCodeAgent: DurableObjectNamespace<import("./src/server").OpenCodeAgent>;
+  MIZAN_DEV_SANDBOX: DurableObjectNamespace<import("./src/server").MizanDevSandbox>;
   GITHUB_TOKEN?: string;
   GITHUB_ALLOWED_REPOS?: string;
   CLOUDFLARE_API_TOKEN?: string;
@@ -16,7 +17,7 @@ interface __BaseEnv_Env {
 declare namespace Cloudflare {
   interface GlobalProps {
     mainModule: typeof import("./src/server");
-    durableNamespaces: "OpenCodeAgent";
+    durableNamespaces: "OpenCodeAgent" | "MizanDevSandbox";
   }
   interface Env extends __BaseEnv_Env {}
 }

@@ -8,10 +8,22 @@
   "worker_loaders": [{ "binding": "LOADER" }],
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/agents/*", "/api/*", "/mcp"]
+    "run_worker_first": ["/agents/*", "/api/*", "/mcp", "/sandbox/*"]
   },
+  "containers": [
+    {
+      "class_name": "MizanDevSandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "workspace": { "dockerfile": "./mizan-linux-sandbox/Dockerfile" }
+      }
+    }
+  ],
   "durable_objects": {
-    "bindings": [{ "name": "OpenCodeAgent", "class_name": "OpenCodeAgent" }]
+    "bindings": [
+      { "name": "OpenCodeAgent", "class_name": "OpenCodeAgent" },
+      { "name": "MIZAN_DEV_SANDBOX", "class_name": "MizanDevSandbox" }
+    ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["OpenCodeAgent"] },
