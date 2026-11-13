@@ -14,6 +14,7 @@
   "dependencies": {
     "@cloudflare/computer": "^0.8.0",
     "@cloudflare/kumo": "^2.6.0",
+    "@cloudflare/sandbox": "1.0.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opencode/plugin": "2.0.24",
     "@opencode/sdk": "2.0.24",
