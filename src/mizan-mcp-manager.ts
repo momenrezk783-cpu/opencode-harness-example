@@ -140,17 +140,10 @@ export class MizanMcpManager {
     this.#api = api;
     const storedServers =
       await this.#storage.get<Record<string, StoredMcpServer>>(STORAGE_KEY);
-    // Seed one public, no-auth Remote MCP server only for a brand-new workspace.
-    // An existing (even empty) saved configuration is always respected.
-    this.#servers = storedServers ?? {
-      "microsoft-learn": validateMcpServerInput(
-        "microsoft-learn",
-        "https://learn.microsoft.com/api/mcp"
-      )
-    };
-    if (storedServers === undefined) {
-      await this.#storage.put(STORAGE_KEY, this.#servers);
-    }
+    // Start with no third-party MCP servers. Users explicitly add the remote
+    // services they want; Mizan's own tools are exposed through the local MCP bridge.
+    this.#servers = storedServers ?? {};
+    if (storedServers === undefined) await this.#storage.put(STORAGE_KEY, this.#servers);
     this.#loaded = true;
     await api.transform((editor) => {
       for (const [name] of editor.list()) {
