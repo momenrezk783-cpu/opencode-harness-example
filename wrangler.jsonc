@@ -13,6 +13,9 @@
   "durable_objects": {
     "bindings": [{ "name": "OpenCodeAgent", "class_name": "OpenCodeAgent" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OpenCodeAgent"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["OpenCodeAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["MizanDevSandbox"] }
+  ],
   "observability": { "enabled": true }
 }
