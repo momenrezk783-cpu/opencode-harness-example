@@ -21,6 +21,9 @@ import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
 import { handleMcpRequest } from "./mcp";
 import { terminalMcpConfig } from "./terminal-mcp";
 
+// Keep the deployed Durable Object class export available for existing v2 instances.
+export { MizanDevSandbox } from "../mizan-linux-sandbox/src/linux-sandbox.js";
+
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
   // Model routing keeps provider registration separate from session lifecycle.
