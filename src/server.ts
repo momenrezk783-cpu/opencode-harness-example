@@ -14,33 +14,17 @@ import {
   type ModelRouterPatch
 } from "./model-router";
 import { createOperationalToolsPlugin } from "./github-tools";
-import { MizanDevSandbox, createLinuxSandboxPlugin } from "../mizan-linux-sandbox/index.js";
 import { WebSockets } from "agents/websockets";
 import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
-import { createMizanMcpPlugin, MizanMcpManager } from "./mcp";
-import { handleMcpHttpRequest } from "./mcp-http";
-import {
-  ADAPTIVE_LEARNINGS_STORAGE_KEY,
-  createAdaptivePromptPlugin,
-  newAdaptiveSessionState,
-  type CodingLearning
-} from "./adaptive-prompt";
-import {
-  auditConfigConflicts,
-  correlateVoiceCallDiagnostics,
-  createDiagnosticsPlugin,
-  MizanDiagnosticsEngine
-} from "./diagnostics";
-import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
+import { handleMcpRequest } from "./mcp";
+import { terminalMcpConfig } from "./terminal-mcp";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
   // Model routing keeps provider registration separate from session lifecycle.
   modelRouter = createModelRouter(this.env.AI);
-  readonly adaptiveState = newAdaptiveSessionState();
-  readonly diagnostics = new MizanDiagnosticsEngine(this.env);
   // Files in the object's own storage. `exec` runs JavaScript in a Worker
   // Loader isolate with no network of its own. `git` turns on
   // `workspace.git`, which `ws:git` uses to clone over HTTPS from the host.
@@ -60,13 +44,12 @@ export class OpenCodeAgent extends DurableObject<Env> {
       })
     ]
   });
-  readonly mcp = new MizanMcpManager(this.ctx.storage as never, this.diagnostics);
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
       OpenCodeWorkerd.create({
         // The object's storage, with OpenCode's tables under `opencode_`.
         storage,
-        config: { default_agent: "build" },
+        config: { default_agent: "build", ...terminalMcpConfig(this.env) },
         // OpenCode refreshes its model catalog from models.dev; this app
         // only uses the Workers AI models it names.
         models: { fetch: false },
@@ -82,32 +65,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
         },
         plugins: [
           ...this.modelRouter.plugins,
-          workspacePlugin(this.workspace, { adaptiveState: this.adaptiveState }),
-          createAdaptivePromptPlugin(this.workspace, this.ctx.storage as never, {
-            sessionState: this.adaptiveState,
-            getWorkspaceContext: () => ({
-              activeModelId: this.modelRouter.activeSelection.modelId,
-              modelPolicy: this.modelRouter.config.policy,
-              linuxSandboxEnabled: Boolean(this.env.MIZAN_DEV_SANDBOX)
-            })
-          }),
-          createDiagnosticsPlugin(this.diagnostics, {
-            getAdaptiveState: () => this.adaptiveState,
-            getLearnings: async () =>
-              (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
-          }),
-          createSubagentPlugin(this.workspace, this.diagnostics),
-          createOperationalToolsPlugin(this.workspace, this.env, this.ctx.id.toString()),
-          ...(this.env.MIZAN_DEV_SANDBOX
-            ? [
-                createLinuxSandboxPlugin(
-                  this.env.MIZAN_DEV_SANDBOX,
-                  this.ctx.id.toString(),
-                  this.workspace as never
-                )
-              ]
-            : []),
-          createMizanMcpPlugin(this.mcp)
+          workspacePlugin(this.workspace),
+          createOperationalToolsPlugin(this.workspace, this.env)
         ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
@@ -125,77 +84,55 @@ export class OpenCodeAgent extends DurableObject<Env> {
     {
       getState: () => this.#getModelRouterState(),
       updateState: (patch) => this.#updateModelRouterState(patch)
-    },
-    this.mcp,
-    {
-      list: async (path) => {
-        const entries = await this.workspace.fs.readdir(path);
-        return entries.map((entry) => ({
-          name: entry.name,
-          path: path === "/" ? `/${entry.name}` : `${path.replace(/\/$/, "")}/${entry.name}`,
-          isDirectory: entry.isDirectory
-        }));
-      },
-      read: async (path) => {
-        const metadata = await this.workspace.fs.stat(path);
-        if (!metadata.isFile) throw new Error("Only files can be opened");
-        if (metadata.size > 256 * 1024) {
-          throw new Error("This file is larger than the 256 KiB preview limit. Ask Mizan to inspect it instead.");
-        }
-        const content = await this.workspace.fs.readFile(path, "utf8");
-        if (content.includes("\0")) {
-          throw new Error("Binary files cannot be previewed as text. Attach the file to a chat message instead.");
-        }
-        return { content, size: metadata.size, modifiedAt: metadata.mtime };
-      },
-      upload: async (name, bytes) => {
-        const safeName = name
-          .normalize("NFKC")
-          .replace(/[^\p{L}\p{N}._-]+/gu, "-")
-          .replace(/^\.+/, "")
-          .slice(0, 96) || "attachment";
-        await this.workspace.fs.mkdir("/workspace/uploads", { recursive: true });
-        const path = `/workspace/uploads/${crypto.randomUUID()}-${safeName}`;
-        await this.workspace.fs.writeFile(path, bytes);
-        return { path, size: bytes.byteLength };
-      }
-    },
-    {
-      getReport: async (probeVoice = false) => {
-        const learnings =
-          (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
-        return await this.diagnostics.generateReport({
-          adaptiveState: this.adaptiveState,
-          learnings,
-          probeVoice
-        });
-      },
-      correlateVoice: async (payload) => {
-        const learnings =
-          (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
-        const report = await this.diagnostics.generateReport({
-          adaptiveState: this.adaptiveState,
-          learnings,
-          probeVoice: true
-        });
-        const voiceCorrelation = correlateVoiceCallDiagnostics(payload);
-        return { report, voiceCorrelation };
-      },
-      recordRpc: (operation, durationMs, ok, error) => {
-        this.diagnostics.recordSpan({
-          category: "ws_rpc",
-          operation,
-          durationMs,
-          ok,
-          ...(error ? { error } : {})
-        });
-      }
     }
   );
   readonly webSockets = new WebSockets(this.sockets.options());
   readonly lifecycle = Lifecycle.install(this)
     .use(this.webSockets)
     .use(this.harness);
+
+  /** RPC bypasses fetch, so explicitly start the installed capabilities. */
+  async runMcpTask(prompt: string, sessionId?: string) {
+    await this.lifecycle.start();
+    if (!prompt.trim() || prompt.length > 100_000) {
+      throw new Error("Prompt must contain 1–100,000 characters");
+    }
+    if (sessionId) await this.#requireMcpSession(sessionId);
+    const session = sessionId
+      ? this.harness.session(sessionId)
+      : await this.harness.sessions.create();
+    const router = await this.#getModelRouterState();
+    await session.setModel(router.activeModel);
+    const result = await session.prompt(prompt);
+    return {
+      sessionId: session.id,
+      operationId: result.operationId,
+      status: result.status,
+      reason: result.reason,
+      output: result.text ?? ""
+    };
+  }
+
+  async getMcpSessionStatus(sessionId: string): Promise<{
+    sessionId: string;
+    busy: boolean;
+    pending: unknown[];
+    messages: unknown[];
+  }> {
+    await this.lifecycle.start();
+    await this.#requireMcpSession(sessionId);
+    const session = this.harness.session(sessionId);
+    const [messages, busy, pending] = await Promise.all([
+      session.history(), session.busy(), this.harness.pending({ session: sessionId })
+    ]);
+    return { sessionId, busy, pending, messages };
+  }
+
+  async #requireMcpSession(sessionId: string): Promise<void> {
+    if (!(await this.harness.sessions.list()).some(({ id }) => id === sessionId)) {
+      throw new Error(`Unknown OpenCode session: ${sessionId}`);
+    }
+  }
 
   async #getModelRouterState(): Promise<ModelRouterState> {
     const storedConfig = await loadModelRouterConfig(this.ctx.storage);
@@ -228,23 +165,86 @@ export class OpenCodeAgent extends DurableObject<Env> {
     };
   }
 
-  /** MCP bridge RPCs: these operate on the same Workspace and OpenCodeHarness as the hosted agent. */
-  async mcpListSessions(): Promise<unknown> {
-    return await this.harness.sessions.list();
+  /** Host startup, after the harness has opened OpenCode. */
+  async onStart(): Promise<void> {
+    await this.#getModelRouterState();
+    await this.sockets.reattach();
   }
+}
 
-  async mcpCreateSession(): Promise<{ id: string }> {
-    const created = await this.harness.sessions.create();
-    return { id: created.id };
+const AUTH_COOKIE_NAME = "mizan_coding_auth";
+
+function parseCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
   }
+  return undefined;
+}
 
-  async mcpAgentPrompt(input: { text: string; sessionId?: string }): Promise<unknown> {
-    const text = input.text.trim();
-    if (!text || text.length > 16000) throw new Error("Prompt must contain 1–16,000 characters.");
-    const sessionId = input.sessionId?.trim() || (await this.harness.sessions.create()).id;
-    const result = await this.harness.session(sessionId).prompt(text);
-    const messages = Array.isArray(result.messages) ? result.messages : [];
-    const lastAssistant = [...messages].reverse().find((item) => {
+function isAuthorizedRequest(request: Request, expectedToken: string): boolean {
+  const bearer = request.headers.get("Authorization");
+  if (bearer === `Bearer ${expectedToken}`) return true;
+  const headerToken = request.headers.get("X-Coding-Agent-Token");
+  if (headerToken === expectedToken) return true;
+  const cookieToken = parseCookie(
+    request.headers.get("Cookie"),
+    AUTH_COOKIE_NAME
+  );
+  if (cookieToken === expectedToken) return true;
+  return false;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/mcp") return await handleMcpRequest(request, env);
+      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
+      if (url.pathname === "/api/auth" && request.method === "POST") {
+        if (!requiredToken) {
+          return Response.json({ authenticated: true, mode: "open" });
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          token?: string;
+        };
+        if (typeof body.token !== "string" || body.token !== requiredToken) {
+          return Response.json({ error: "Invalid auth token" }, { status: 401 });
+        }
+        const secure = url.protocol === "https:" ? "; Secure" : "";
+        return new Response(JSON.stringify({ authenticated: true }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(requiredToken)}; Path=/; HttpOnly; SameSite=Strict${secure}`
+          }
+        });
+      }
+
+      if (requiredToken && url.pathname.startsWith("/agents/")) {
+        if (!isAuthorizedRequest(request, requiredToken)) {
+          return Response.json(
+            { error: "Unauthorized: valid CODING_AGENT_AUTH_TOKEN required" },
+            { status: 401 }
+          );
+        }
+      }
+
+      return (
+        (await routeAgentRequest(request, env, { cors: true })) ??
+        new Response("Not found", { status: 404 })
+      );
+    } catch (error) {
+      console.error("OpenCode playground request failed", error);
+      return Response.json(
+        { error: error instanceof Error ? error.message : String(error) },
+        { status: 500 }
+      );
+    }
+  }
+} satisfies ExportedHandler<Env>;{
       if (typeof item !== "object" || item === null) return false;
       const value = item as Record<string, unknown>;
       const info = typeof value.info === "object" && value.info !== null ? value.info as Record<string, unknown> : {};
