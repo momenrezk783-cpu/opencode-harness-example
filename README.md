@@ -53,7 +53,6 @@ This example is the only documentation for them for now.
   OpenCode plugin, over the `AI` binding: Workers AI ids, AI Gateway catalog
   ids (`anthropic/claude-opus-4.8`) and dynamic routes, with no account id or
   API token.
-- **Mizan workspace UI.** The sidebar browses the same Durable Object-backed `Workspace` at `/workspace`; opening a text file creates a closable tab in the top tab strip. Files up to 256 KiB can be previewed as text. The composer accepts up to three attachments (2 MiB each, 4 MiB total), stores them under `/workspace/uploads`, and passes their paths to the agent in the submitted message. Binary attachments can be supplied to the agent, but the browser does not render them as a preview.
 - **App glue that isn't part of the harness.**
   - `sockets.ts` puts sessions on `WebSockets`. Each socket gets a snapshot
     of the transcript. While a session runs, one stream from
@@ -126,9 +125,7 @@ tools are removed. `workspace.ts` adds its own through an OpenCode plugin.
 By default OpenCode wraps plugin tools in its `execute` code-mode tool;
 `options: { codemode: false }` offers each one to the model by name.
 
-The default Workspace `exec` runs JavaScript modules only. A separate
-`linux_exec` tool is available through the isolated Mizan Linux container
-when the Worker auth token is configured.
+There's no shell: `exec` runs JavaScript modules only, with no npm.
 
 The OpenCode CLI can't attach to a session here yet. OpenCode doesn't
 expose its in-process HTTP handler
@@ -147,6 +144,79 @@ model sometimes starts over or wraps up early.
 `vite.config.ts` stubs one file inside `effect`, which OpenCode is built on:
 the Scalar API reference UI, which Vite's import analysis can't parse and
 OpenCode never serves here. Wrangler builds the Worker without the stub.
+
+## Remote MCP (Google Antigravity)
+
+Set the MCP bearer secret, then deploy using Node.js 22.18+ (required by
+the existing build dependencies):
+
+```sh
+npx wrangler secret put MCP_AUTH_TOKEN
+npm run deploy
+```
+
+Paste the following into Antigravity's `mcp_config.json`, replacing the
+Worker URL with the deployed URL and the token with the secret you entered:
+
+```json
+{
+  "mcpServers": {
+    "opencode": {
+      "serverUrl": "https://opencode-harness-example.<YOUR_WORKERS_SUBDOMAIN>.workers.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_MCP_AUTH_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+`/mcp` uses the SDK's Workers-compatible Web Standard Streamable HTTP
+transport. Every request requires the bearer token, including GET and DELETE.
+POST handles initialization, tool listing, and tool calls. This transport is
+stateless: authenticated GET and DELETE return 405 because there is no
+standalone SSE stream or MCP transport session to close. OpenCode sessions
+are durable and independent of MCP connections.
+
+`run_opencode_task` takes `prompt` and an optional `sessionId`, waits for
+`session.prompt()` to finish, and returns JSON text with `sessionId`,
+`operationId`, `status`, `reason`, and `output`. Reuse the returned ID for
+follow-ups. `get_opencode_session_status` takes `sessionId` and returns
+`busy`, pending operations, and message history. All MCP callers share the
+Durable Object named `mcp` and its workspace. This is separate from objects
+opened under other names by the browser UI. The MCP token is independent
+of `CODING_AGENT_AUTH_TOKEN`.
+
+Long tasks keep the HTTP tool call open until completion. If the client
+times out, it may disconnect while OpenCode continues; use the status tool
+with a known session ID to inspect progress. Avoid blindly retrying timed-out
+prompts, since a new call submits a new operation.
+
+### Connecting the agent to your terminal
+
+The agent can optionally connect outward to your existing terminal MCP server
+using OpenCode's native remote MCP support. The local `mizan-mcp` process
+must expose Streamable HTTP through an HTTPS URL reachable from Cloudflare
+(for example, through a tunnel). A local stdio process or `localhost` URL
+cannot be reached from the deployed Worker.
+
+Configure these secrets and redeploy:
+
+```sh
+npx wrangler secret put MIZAN_MCP_URL
+npx wrangler secret put MIZAN_MCP_AUTH_TOKEN
+npm run deploy
+```
+
+Use the server's full HTTPS MCP endpoint for `MIZAN_MCP_URL` and its bearer
+token for `MIZAN_MCP_AUTH_TOKEN`. These authenticate the outgoing terminal
+connection and are separate from the incoming `MCP_AUTH_TOKEN`.
+When configured, the agent sees the terminal server's tools under
+`mizan_terminal`; they operate on your machine's files, while the existing
+Workspace tools operate on the Durable Object's separate virtual files.
+Without these settings the terminal connection is disabled. The existing
+server's location, transport, authentication, and tool behavior must be
+verified before this connection can be activated.
 
 ## Model routing
 
@@ -202,25 +272,3 @@ mutation strictly requires explicit user permission (`confirmed: true`).
   the Worker, `/agents/*` requests require a matching `Authorization: Bearer`,
   `X-Coding-Agent-Token` header, or `HttpOnly` cookie obtained via
   `POST /api/auth`.
-
-## Mizan Linux sandbox
-
-The optional Linux container is wired through `MIZAN_DEV_SANDBOX` and
-`mizan-linux-sandbox/`. The image uses Node 22 and the Cloudflare sandbox
-shim version matching the `@cloudflare/sandbox` package. Container networking
-is disabled, commands have a 20-second timeout, and workspace sync excludes
-common credential files and dependency/cache directories.
-
-The `linux_exec` tool is registered only when the Worker has
-`CODING_AGENT_AUTH_TOKEN` configured and requires `confirmed: true` for
-every command. Each OpenCodeAgent Durable Object receives its own sandbox.
-The direct `POST /sandbox/run` route also requires authentication,
-`confirmed: true`, and a caller-supplied `sandboxId`; this bearer token is
-not a verified identity system and does not replace Cloudflare Access. Do not
-expose the direct route without an ownership check tying sandbox IDs to users.
-
-The `Linux sandbox CI` workflow runs on this feature branch and pull requests:
-it reconciles `package-lock.json`, performs `npm ci`, runs the sandbox safety
-tests, generates Wrangler types, typechecks, builds, and runs a Wrangler
-dry-run. It does not deploy. The separate Deploy to Cloudflare workflow
-remains restricted to its configured deployment branches and manual runs.

@@ -1,0 +1,247 @@
+import { DurableObject } from "cloudflare:workers";
+import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
+import { WorkerJavaScriptBackend } from "@cloudflare/computer/backends/worker-javascript";
+import { createGitClient } from "@cloudflare/computer/git";
+import { createGitModule } from "@cloudflare/computer/modules/git";
+import { OpenCodeWorkerd } from "@opencode/sdk/workerd";
+import { routeAgentRequest } from "agents";
+import { OpenCodeHarness } from "agents/harness/opencode";
+import { Lifecycle } from "agents/lifecycle";
+import {
+  createModelRouter,
+  loadModelRouterConfig,
+  saveModelRouterConfig,
+  type ModelRouterPatch
+} from "./model-router";
+import { createOperationalToolsPlugin } from "./github-tools";
+import { WebSockets } from "agents/websockets";
+import type { ModelRouterState } from "./protocol";
+import { OpenCodeSessionSockets } from "./sockets";
+import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
+import { handleMcpRequest } from "./mcp";
+import { terminalMcpConfig } from "./terminal-mcp";
+
+/** A playable OpenCode instance backed by one Durable Object. */
+export class OpenCodeAgent extends DurableObject<Env> {
+  // Model routing keeps provider registration separate from session lifecycle.
+  modelRouter = createModelRouter(this.env.AI);
+  // Files in the object's own storage. `exec` runs JavaScript in a Worker
+  // Loader isolate with no network of its own. `git` turns on
+  // `workspace.git`, which `ws:git` uses to clone over HTTPS from the host.
+  readonly workspace = new Workspace({
+    // SAFETY: DurableObjectStorage has every member DurableObjectStorageLike
+    // names; computer declares its own narrower type to avoid depending on
+    // workers-types.
+    storage: this.ctx.storage as unknown as DurableObjectStorageLike,
+    git: createGitClient(),
+    backends: [
+      new WorkerJavaScriptBackend({
+        id: JAVASCRIPT_BACKEND,
+        loader: this.env.LOADER,
+        root: "/workspace",
+        access: "read-write",
+        modules: { "ws:git": createGitModule({ allowNetwork: true }) }
+      })
+    ]
+  });
+  readonly harness = new OpenCodeHarness({
+    opencode: ({ storage }) =>
+      OpenCodeWorkerd.create({
+        // The object's storage, with OpenCode's tables under `opencode_`.
+        storage,
+        config: { default_agent: "build", ...terminalMcpConfig(this.env) },
+        // OpenCode refreshes its model catalog from models.dev; this app
+        // only uses the Workers AI models it names.
+        models: { fetch: false },
+        // OpenCode is silent unless given a log writer.
+        log: {
+          level: "warn",
+          emit: (entry) =>
+            console.warn(
+              `opencode ${entry.level}: ${entry.message}`,
+              entry.attributes,
+              entry.cause
+            )
+        },
+        plugins: [
+          ...this.modelRouter.plugins,
+          workspacePlugin(this.workspace),
+          createOperationalToolsPlugin(this.workspace, this.env)
+        ]
+      }),
+    // Low effort: with more, the model sometimes writes its whole answer
+    // into its reasoning.
+    defaults: {
+      model: this.modelRouter.defaultModel,
+      agent: "build"
+    }
+  });
+
+  // App glue, not the harness: how this app puts sessions on a socket.
+  readonly sockets = new OpenCodeSessionSockets(
+    this.harness,
+    (tag) => this.ctx.getWebSockets(tag),
+    {
+      getState: () => this.#getModelRouterState(),
+      updateState: (patch) => this.#updateModelRouterState(patch)
+    }
+  );
+  readonly webSockets = new WebSockets(this.sockets.options());
+  readonly lifecycle = Lifecycle.install(this)
+    .use(this.webSockets)
+    .use(this.harness);
+
+  /** RPC bypasses fetch, so explicitly start the installed capabilities. */
+  async runMcpTask(prompt: string, sessionId?: string) {
+    await this.lifecycle.start();
+    if (!prompt.trim() || prompt.length > 100_000) {
+      throw new Error("Prompt must contain 1–100,000 characters");
+    }
+    if (sessionId) await this.#requireMcpSession(sessionId);
+    const session = sessionId
+      ? this.harness.session(sessionId)
+      : await this.harness.sessions.create();
+    const router = await this.#getModelRouterState();
+    await session.setModel(router.activeModel);
+    const result = await session.prompt(prompt);
+    return {
+      sessionId: session.id,
+      operationId: result.operationId,
+      status: result.status,
+      reason: result.reason,
+      output: result.text ?? ""
+    };
+  }
+
+  async getMcpSessionStatus(sessionId: string): Promise<{
+    sessionId: string;
+    busy: boolean;
+    pending: unknown[];
+    messages: unknown[];
+  }> {
+    await this.lifecycle.start();
+    await this.#requireMcpSession(sessionId);
+    const session = this.harness.session(sessionId);
+    const [messages, busy, pending] = await Promise.all([
+      session.history(), session.busy(), this.harness.pending({ session: sessionId })
+    ]);
+    return { sessionId, busy, pending, messages };
+  }
+
+  async #requireMcpSession(sessionId: string): Promise<void> {
+    if (!(await this.harness.sessions.list()).some(({ id }) => id === sessionId)) {
+      throw new Error(`Unknown OpenCode session: ${sessionId}`);
+    }
+  }
+
+  async #getModelRouterState(): Promise<ModelRouterState> {
+    const storedConfig = await loadModelRouterConfig(this.ctx.storage);
+    this.modelRouter = createModelRouter(this.env.AI, storedConfig);
+    return {
+      config: this.modelRouter.config,
+      activeSelection: this.modelRouter.activeSelection,
+      activeModel: this.modelRouter.defaultModel
+    };
+  }
+
+  async #updateModelRouterState(
+    patch: ModelRouterPatch
+  ): Promise<ModelRouterState> {
+    const current = await loadModelRouterConfig(this.ctx.storage);
+    const candidate = createModelRouter(this.env.AI, {
+      ...current,
+      ...(patch.policy !== undefined ? { policy: patch.policy } : {}),
+      ...(patch.selected !== undefined ? { selected: patch.selected } : {}),
+      ...(patch.paidModelsApproved !== undefined
+        ? { paidModelsApproved: patch.paidModelsApproved }
+        : {})
+    });
+    await saveModelRouterConfig(this.ctx.storage, current, patch);
+    this.modelRouter = candidate;
+    return {
+      config: candidate.config,
+      activeSelection: candidate.activeSelection,
+      activeModel: candidate.defaultModel
+    };
+  }
+
+  /** Host startup, after the harness has opened OpenCode. */
+  async onStart(): Promise<void> {
+    await this.#getModelRouterState();
+    await this.sockets.reattach();
+  }
+}
+
+const AUTH_COOKIE_NAME = "mizan_coding_auth";
+
+function parseCookie(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+function isAuthorizedRequest(request: Request, expectedToken: string): boolean {
+  const bearer = request.headers.get("Authorization");
+  if (bearer === `Bearer ${expectedToken}`) return true;
+  const headerToken = request.headers.get("X-Coding-Agent-Token");
+  if (headerToken === expectedToken) return true;
+  const cookieToken = parseCookie(
+    request.headers.get("Cookie"),
+    AUTH_COOKIE_NAME
+  );
+  if (cookieToken === expectedToken) return true;
+  return false;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/mcp") return await handleMcpRequest(request, env);
+      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
+      if (url.pathname === "/api/auth" && request.method === "POST") {
+        if (!requiredToken) {
+          return Response.json({ authenticated: true, mode: "open" });
+        }
+        const body = (await request.json().catch(() => ({}))) as {
+          token?: string;
+        };
+        if (typeof body.token !== "string" || body.token !== requiredToken) {
+          return Response.json({ error: "Invalid auth token" }, { status: 401 });
+        }
+        const secure = url.protocol === "https:" ? "; Secure" : "";
+        return new Response(JSON.stringify({ authenticated: true }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Set-Cookie": `${AUTH_COOKIE_NAME}=${encodeURIComponent(requiredToken)}; Path=/; HttpOnly; SameSite=Strict${secure}`
+          }
+        });
+      }
+
+      if (requiredToken && url.pathname.startsWith("/agents/")) {
+        if (!isAuthorizedRequest(request, requiredToken)) {
+          return Response.json(
+            { error: "Unauthorized: valid CODING_AGENT_AUTH_TOKEN required" },
+            { status: 401 }
+          );
+        }
+      }
+
+      return (
+        (await routeAgentRequest(request, env, { cors: true })) ??
+        new Response("Not found", { status: 404 })
+      );
+    } catch (error) {
+      console.error("OpenCode playground request failed", error);
+      return Response.json(
+        { error: error instanceof Error ? error.message : String(error) },
+        { status: 500 }
+      );
+    }
+  }
+} satisfies ExportedHandler<Env>;

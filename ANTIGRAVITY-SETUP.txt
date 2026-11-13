@@ -1,0 +1,25 @@
+Run these commands from the complete original project, not this export folder:
+
+npx wrangler secret put MCP_AUTH_TOKEN
+npm run deploy
+
+Enter a strong token when prompted. Copy the HTTPS Worker URL printed by deployment.
+In Antigravity, open MCP Servers > Manage MCP Servers > View raw config (labels may vary).
+Merge this entry into mcp_config.json; replace both placeholders:
+
+{
+  "mcpServers": {
+    "opencode": {
+      "serverUrl": "https://YOUR-DEPLOYED-WORKER/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_AUTH_TOKEN"
+      }
+    }
+  }
+}
+
+Save and refresh MCP servers. Enable opencode, then ask it to use run_opencode_task.
+The token must match MCP_AUTH_TOKEN exactly.
+A browser GET to /mcp is not a connection test: it returns 401 without auth and 405 with auth.
+The terminal connection remains unconfigured until the mizan-mcp server is located and reachable.
+This folder contains the nine changed files, not a complete runnable project.
