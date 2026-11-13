@@ -68,3 +68,6 @@ MCP connectivity deployment (2026-11-10): Branch `work/mcp-connectivity`, code c
 
 
 MCP bridge (2026-11-10): On branch `feat/mizan-mcp-bridge`, PR #15 adds a bearer-protected `/api/mcp` bridge to the existing Cloudflare OpenCodeHarness/Workspace and exposes 10 Mizan tools; Microsoft Learn auto-seeding was removed. MCP tests 7/7, diagnostics/subagent tests 6/6, Linux sandbox safety tests 5/5, Worker typecheck/build/Wrangler validation all passed in Actions run #42784451375, and the Cloudflare preview build passed; no merge or production deploy was performed. The local Mizan MCP proxy runs password-protected on `127.0.0.1:8765`, but upstream requests still receive HTTP 302 from Cloudflare Access; next step is a narrowly scoped Access service-token policy for `/api/mcp`, the matching Worker secret, then explicit approval before production deployment.
+
+
+Worker deploy fix (2026-11-13): Repaired `package-lock.json` directly on `main` by restoring lockfileVersion 3 and its package graph, retaining the current manifest dependency sets, and adding the missing `@cloudflare/sandbox@1.0.3` package record with its `aws4fetch@1.0.20` and `zod@4.6.7` dependencies. Commit `0eb486e5fd2c8d82dce330ff485d6228389508b3`; GitHub Actions deployment verification is pending, and no application code or Cloudflare settings were changed.
