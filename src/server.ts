@@ -306,6 +306,49 @@ export class OpenCodeAgent extends DurableObject<Env> {
     return await this.mcp.probe(name);
   }
 
+  /** RPC bypasses fetch, so explicitly start the installed capabilities. */
+  async runMcpTask(prompt: string, sessionId?: string) {
+    await this.lifecycle.start();
+    if (!prompt.trim() || prompt.length > 100_000) {
+      throw new Error("Prompt must contain 1–100,000 characters");
+    }
+    if (sessionId) await this.#requireMcpSession(sessionId);
+    const session = sessionId
+      ? this.harness.session(sessionId)
+      : await this.harness.sessions.create();
+    const router = await this.#getModelRouterState();
+    await session.setModel(router.activeModel);
+    const result = await session.prompt(prompt);
+    return {
+      sessionId: session.id,
+      operationId: result.operationId,
+      status: result.status,
+      reason: result.reason,
+      output: result.text ?? ""
+    };
+  }
+
+  async getMcpSessionStatus(sessionId: string): Promise<{
+    sessionId: string;
+    busy: boolean;
+    pending: unknown[];
+    messages: unknown[];
+  }> {
+    await this.lifecycle.start();
+    await this.#requireMcpSession(sessionId);
+    const session = this.harness.session(sessionId);
+    const [messages, busy, pending] = await Promise.all([
+      session.history(), session.busy(), this.harness.pending({ session: sessionId })
+    ]);
+    return { sessionId, busy, pending, messages };
+  }
+
+  async #requireMcpSession(sessionId: string): Promise<void> {
+    if (!(await this.harness.sessions.list()).some(({ id }) => id === sessionId)) {
+      throw new Error(`Unknown OpenCode session: ${sessionId}`);
+    }
+  }
+
   /** Host startup, after the harness has opened OpenCode. */
   async onStart(): Promise<void> {
     await this.workspace.fs.mkdir("/workspace", { recursive: true });
