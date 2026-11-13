@@ -231,15 +231,18 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpListSessions(): Promise<unknown> {
+    await this.lifecycle.start();
     return await this.harness.sessions.list();
   }
 
   async mcpCreateSession(): Promise<{ id: string }> {
+    await this.lifecycle.start();
     const created = await this.harness.sessions.create();
     return { id: created.id };
   }
 
   async mcpAgentPrompt(input: { text: string; sessionId?: string }): Promise<unknown> {
+    await this.lifecycle.start();
     const text = input.text.trim();
     if (!text || text.length > 16000) throw new Error("Prompt must contain 1–16,000 characters.");
     const sessionId = input.sessionId?.trim() || (await this.harness.sessions.create()).id;
@@ -264,16 +267,19 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpAbortSession(sessionId: string): Promise<{ aborted: boolean }> {
+    await this.lifecycle.start();
     return { aborted: await this.harness.session(sessionId).abort() };
   }
 
   async mcpWorkspaceList(path = "/workspace"): Promise<unknown> {
+    await this.lifecycle.start();
     const safePath = normalizeMcpWorkspacePath(path);
     const entries = await this.workspace.fs.readdir(safePath);
     return entries.map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory }));
   }
 
   async mcpWorkspaceRead(path: string): Promise<{ path: string; content: string; size: number; modifiedAt: number }> {
+    await this.lifecycle.start();
     const safePath = normalizeMcpWorkspacePath(path);
     const metadata = await this.workspace.fs.stat(safePath);
     if (!metadata.isFile) throw new Error("Only files can be read.");
@@ -284,6 +290,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpWorkspaceWrite(path: string, content: string, confirmed: boolean): Promise<{ path: string; bytesWritten: number }> {
+    await this.lifecycle.start();
     if (confirmed !== true) throw new Error("Safe Frame approval required: pass confirmed=true only after explicit user approval.");
     if (typeof content !== "string" || content.length > 1024 * 1024) throw new Error("Content must be text and no larger than 1 MiB.");
     const safePath = normalizeMcpWorkspacePath(path);
@@ -294,15 +301,18 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpDiagnostics(probeVoice = false): Promise<unknown> {
+    await this.lifecycle.start();
     const learnings = (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
     return await this.diagnostics.generateReport({ adaptiveState: this.adaptiveState, learnings, probeVoice });
   }
 
   async mcpRemoteServersList(): Promise<unknown> {
+    await this.lifecycle.start();
     return await this.mcp.list();
   }
 
   async mcpRemoteServerProbe(name?: string): Promise<unknown> {
+    await this.lifecycle.start();
     return await this.mcp.probe(name);
   }
 
