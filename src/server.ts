@@ -19,10 +19,8 @@ import { WebSockets } from "agents/websockets";
 import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
-import { createMizanMcpPlugin, MizanMcpManager } from "./mizan-mcp-manager";
-import { handleMcpRequest } from "./mcp";
+import { createMizanMcpPlugin, MizanMcpManager } from "./mcp";
 import { handleMcpHttpRequest } from "./mcp-http";
-import { terminalMcpConfig } from "./terminal-mcp";
 import {
   ADAPTIVE_LEARNINGS_STORAGE_KEY,
   createAdaptivePromptPlugin,
@@ -68,7 +66,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
       OpenCodeWorkerd.create({
         // The object's storage, with OpenCode's tables under `opencode_`.
         storage,
-        config: { default_agent: "build", ...terminalMcpConfig(this.env) },
+        config: { default_agent: "build" },
         // OpenCode refreshes its model catalog from models.dev; this app
         // only uses the Workers AI models it names.
         models: { fetch: false },
@@ -230,19 +228,17 @@ export class OpenCodeAgent extends DurableObject<Env> {
     };
   }
 
+  /** MCP bridge RPCs: these operate on the same Workspace and OpenCodeHarness as the hosted agent. */
   async mcpListSessions(): Promise<unknown> {
-    await this.lifecycle.start();
     return await this.harness.sessions.list();
   }
 
   async mcpCreateSession(): Promise<{ id: string }> {
-    await this.lifecycle.start();
     const created = await this.harness.sessions.create();
     return { id: created.id };
   }
 
   async mcpAgentPrompt(input: { text: string; sessionId?: string }): Promise<unknown> {
-    await this.lifecycle.start();
     const text = input.text.trim();
     if (!text || text.length > 16000) throw new Error("Prompt must contain 1–16,000 characters.");
     const sessionId = input.sessionId?.trim() || (await this.harness.sessions.create()).id;
@@ -267,19 +263,16 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpAbortSession(sessionId: string): Promise<{ aborted: boolean }> {
-    await this.lifecycle.start();
     return { aborted: await this.harness.session(sessionId).abort() };
   }
 
   async mcpWorkspaceList(path = "/workspace"): Promise<unknown> {
-    await this.lifecycle.start();
     const safePath = normalizeMcpWorkspacePath(path);
     const entries = await this.workspace.fs.readdir(safePath);
     return entries.map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory }));
   }
 
   async mcpWorkspaceRead(path: string): Promise<{ path: string; content: string; size: number; modifiedAt: number }> {
-    await this.lifecycle.start();
     const safePath = normalizeMcpWorkspacePath(path);
     const metadata = await this.workspace.fs.stat(safePath);
     if (!metadata.isFile) throw new Error("Only files can be read.");
@@ -290,7 +283,6 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpWorkspaceWrite(path: string, content: string, confirmed: boolean): Promise<{ path: string; bytesWritten: number }> {
-    await this.lifecycle.start();
     if (confirmed !== true) throw new Error("Safe Frame approval required: pass confirmed=true only after explicit user approval.");
     if (typeof content !== "string" || content.length > 1024 * 1024) throw new Error("Content must be text and no larger than 1 MiB.");
     const safePath = normalizeMcpWorkspacePath(path);
@@ -301,62 +293,16 @@ export class OpenCodeAgent extends DurableObject<Env> {
   }
 
   async mcpDiagnostics(probeVoice = false): Promise<unknown> {
-    await this.lifecycle.start();
     const learnings = (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
     return await this.diagnostics.generateReport({ adaptiveState: this.adaptiveState, learnings, probeVoice });
   }
 
   async mcpRemoteServersList(): Promise<unknown> {
-    await this.lifecycle.start();
     return await this.mcp.list();
   }
 
   async mcpRemoteServerProbe(name?: string): Promise<unknown> {
-    await this.lifecycle.start();
     return await this.mcp.probe(name);
-  }
-
-  /** RPC bypasses fetch, so explicitly start the installed capabilities. */
-  async runMcpTask(prompt: string, sessionId?: string) {
-    await this.lifecycle.start();
-    if (!prompt.trim() || prompt.length > 100_000) {
-      throw new Error("Prompt must contain 1–100,000 characters");
-    }
-    if (sessionId) await this.#requireMcpSession(sessionId);
-    const session = sessionId
-      ? this.harness.session(sessionId)
-      : await this.harness.sessions.create();
-    const router = await this.#getModelRouterState();
-    await session.setModel(router.activeModel);
-    const result = await session.prompt(prompt);
-    return {
-      sessionId: session.id,
-      operationId: result.operationId,
-      status: result.status,
-      reason: result.reason,
-      output: result.text ?? ""
-    };
-  }
-
-  async getMcpSessionStatus(sessionId: string): Promise<{
-    sessionId: string;
-    busy: boolean;
-    pending: unknown[];
-    messages: unknown[];
-  }> {
-    await this.lifecycle.start();
-    await this.#requireMcpSession(sessionId);
-    const session = this.harness.session(sessionId);
-    const [messages, busy, pending] = await Promise.all([
-      session.history(), session.busy(), this.harness.pending({ session: sessionId })
-    ]);
-    return { sessionId, busy, pending, messages };
-  }
-
-  async #requireMcpSession(sessionId: string): Promise<void> {
-    if (!(await this.harness.sessions.list()).some(({ id }) => id === sessionId)) {
-      throw new Error(`Unknown OpenCode session: ${sessionId}`);
-    }
   }
 
   /** Host startup, after the harness has opened OpenCode. */
@@ -407,7 +353,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(request.url);
-      if (url.pathname === "/mcp") return await handleMcpRequest(request, env);
+      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
       if (url.pathname === "/api/mcp") {
         return await handleMcpHttpRequest(request, env.MIZAN_MCP_AUTH_TOKEN, async (tool, args) => {
           const agentId = typeof args.agentId === "string" && args.agentId.trim() ? args.agentId.trim() : "mizan-mcp";
@@ -431,7 +378,6 @@ export default {
           }
         });
       }
-      const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
 
       if (url.pathname === "/api/auth" && request.method === "GET") {
         if (!requiredToken) {
