@@ -1,3 +1,6 @@
+import { listPermissions, replyPermission } from "./permission-requests";
+import { compactSession } from "./compact-session";
+import { listQuestionForms, replyQuestionForm } from "./questions";
 import type { Connection, ConnectionContext } from "agents/lifecycle";
 import type { WebSocketMessage, WebSocketsOptions } from "agents/websockets";
 import {
@@ -38,6 +41,8 @@ export interface SessionWorkspaceBridge {
   list(path: string): Promise<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>;
   read(path: string): Promise<{ content: string; size: number; modifiedAt: number }>;
   upload(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }>;
+  uploadDirect(directory:string, name:string, bytes:Uint8Array): Promise<{path:string;size:number}>;
+  download(path:string): Promise<{name:string;bytes:Uint8Array}>;
 }
 
 export interface SessionDiagnosticsBridge {
@@ -175,6 +180,7 @@ function parse(raw: WebSocketMessage): ClientMessage | undefined {
  */
 export class OpenCodeSessionSockets {
   readonly #harness: OpenCodeHarness;
+  readonly #compacting = new Set<string>();
   readonly #getWebSockets: (tag?: string) => WebSocket[];
   readonly #modelRouter?: SessionModelRouterBridge;
   readonly #mcp?: SessionMcpBridge;
@@ -344,6 +350,7 @@ export class OpenCodeSessionSockets {
     const handle = this.#harness.session(session);
     switch (message.type) {
       case "submit": {
+        if (this.#compacting.has(session)) throw new Error("انتظر حتى يكتمل تلخيص المحادثة");
         if (typeof message.text !== "string") {
           throw new Error("Message text must be a string");
         }
@@ -402,6 +409,40 @@ export class OpenCodeSessionSockets {
           });
         return receipt;
       }
+      case "compact": {
+        if (this.#compacting.has(session)) throw new Error("التلخيص جارٍ بالفعل");
+        this.#compacting.add(session);
+        const notify = (status: "running" | "completed" | "failed") => { for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, {type:"compact_state",session,status}); };
+        try {
+          if (await handle.busy()) throw new Error("انتظر انتهاء المهمة قبل التلخيص");
+          this.#watch(session); notify("running");
+          await this.#harness.use((opencode) => compactSession(opencode.sessions, handle, session));
+          await this.#broadcastSnapshot(session); notify("completed");
+          return true;
+        } catch { notify("failed"); throw new Error("تعذر تلخيص المحادثة؛ لم يتم حذف الرسائل"); }
+        finally { this.#compacting.delete(session); }
+      }
+      case "permissions_list": {
+        const permissions = await this.#harness.use((opencode) => listPermissions(opencode.permission, session));
+        send(connection, {type:"permissions_state",session,permissions});return null;
+      }
+      case "permission_reply": {
+        await this.#harness.use((opencode) => replyPermission(opencode.permission, session, message.requestId, message.decision));
+        const permissions = await this.#harness.use((opencode) => listPermissions(opencode.permission, session));
+        for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, {type:"permissions_state",session,permissions});
+        return true;
+      }
+      case "questions_list": {
+        const questions = await this.#harness.use((opencode) => listQuestionForms(opencode.sessions.form, session));
+        send(connection, { type: "questions_state", session, questions });
+        return null;
+      }
+      case "question_reply": {
+        await this.#harness.use((opencode) => replyQuestionForm(opencode.sessions.form, session, message.formId, message.answer));
+        const questions = await this.#harness.use((opencode) => listQuestionForms(opencode.sessions.form, session));
+        for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, { type: "questions_state", session, questions });
+        return true;
+      }
       case "abort":
         await handle.abort();
         await this.#settle(session);
@@ -426,6 +467,23 @@ export class OpenCodeSessionSockets {
         const entries = await this.#workspace.list(path);
         send(connection, { type: "workspace_files", path, entries });
         return { path, entries };
+      }
+      case "workspace_upload": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const directory=normalizeWorkspacePath(message.directory);
+        const bytes=decodeAttachment(message.contentBase64);
+        const saved=await this.#workspace.uploadDirect(directory,message.name,bytes);
+        const entries=await this.#workspace.list(directory);
+        send(connection,{type:"workspace_files",path:directory,entries});
+        send(connection,{type:"workspace_transfer_status",message:`تم رفع ${message.name}`});
+        return {path:saved.path,size:saved.size};
+      }
+      case "workspace_download": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const file=await this.#workspace.download(normalizeWorkspacePath(message.path));
+        let binary="";for(let i=0;i<file.bytes.length;i+=0x8000)binary+=String.fromCharCode(...file.bytes.subarray(i,i+0x8000));
+        send(connection,{type:"workspace_downloaded",name:file.name,contentBase64:btoa(binary)});
+        return {name:file.name,size:file.bytes.length};
       }
       case "workspace_read": {
         if (!this.#workspace) throw new Error("Workspace browser is not configured");

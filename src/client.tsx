@@ -46,6 +46,7 @@ import {
 } from "./use-opencode-session";
 import type { ModelSelectionPolicy } from "./model-router";
 import type { SubagentReport } from "./subagents";
+import type { QuestionForm } from "./questions";
 import "./styles.css";
 
 const OBJECT_KEY = "opencode-harness-object";
@@ -516,11 +517,47 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+function QuestionCard({ form, onReply }: { form: QuestionForm; onReply: (id: string, answer: Record<string, string | string[]>) => void }) {
+  const [selected, setSelected] = useState<Record<string, string | string[]>>({});
+  const [custom, setCustom] = useState<Record<string, string>>({});
+  const answer: Record<string, string | string[]> = {};
+  for (const field of form.fields) {
+    const other = (custom[field.key] ?? "").trim();
+    const value = selected[field.key];
+    answer[field.key] = field.type === "multiselect"
+      ? [...(Array.isArray(value) ? value : []), ...(other ? [other] : [])]
+      : other || (typeof value === "string" ? value : "");
+  }
+  const ready = form.fields.length > 0 && Object.values(answer).every((value) => Array.isArray(value) ? value.length > 0 : Boolean(value));
+  return (
+    <form aria-label="سؤال من الوكيل" onSubmit={(event) => { event.preventDefault(); if (ready) onReply(form.id, answer); }} className="rounded-xl border border-[#C8A36A]/50 bg-[#082840] p-4 text-[#F7F4EC]">
+      <p className="mb-2 font-semibold">الوكيل منتظر إجابتك</p>
+      {form.fields.map((field) => (
+        <fieldset key={field.key} className="mb-3 space-y-2">
+          <legend className="font-medium">{field.description || field.title || field.key}</legend>
+          {(field.options ?? []).map((option) => (
+            <label key={option.value} className="flex items-start gap-2 text-sm">
+              <input name={`${form.id}-${field.key}`} type={field.type === "multiselect" ? "checkbox" : "radio"} value={option.value}
+                checked={field.type === "multiselect" ? Array.isArray(selected[field.key]) && (selected[field.key] as string[]).includes(option.value) : selected[field.key] === option.value}
+                onChange={(event) => {if(field.type === "string") setCustom((current) => ({...current,[field.key]:""}));setSelected((current) => ({...current, [field.key]: field.type === "multiselect" ? (event.target.checked ? [...(Array.isArray(current[field.key]) ? current[field.key] as string[] : []), option.value] : (Array.isArray(current[field.key]) ? current[field.key] as string[] : []).filter((value) => value !== option.value)) : option.value}));}} />
+              <span>{option.label || option.value}{option.description ? <small className="block text-[#C4BAA6]">{option.description}</small> : null}</span>
+            </label>
+          ))}
+          {field.custom || !field.options?.length ? <label className="block text-sm">إجابة أخرى
+            <input name={`${form.id}-${field.key}-custom`} maxLength={1000} value={custom[field.key] ?? ""} onChange={(event) => setCustom((current) => ({...current, [field.key]: event.target.value}))} className="mt-1 block w-full rounded border border-[#C8A36A]/40 bg-[#07111A] p-2" />
+          </label> : null}
+        </fieldset>
+      ))}
+      <button type="submit" disabled={!ready} className="rounded bg-[#C8A36A] px-4 py-2 text-[#07111A] disabled:opacity-40">إرسال الإجابة ومتابعة المهمة</button>
+    </form>
+  );
+}
+
 function App() {
   const [object] = useState(getObject);
-  // Start in a neutral welcome state; do not restore the previous transcript.
-  const [session, setSession] = useState("");
-  const [sessionSelected, setSessionSelected] = useState(false);
+  // Reopen the selected conversation after a refresh or subagent update.
+  const [session, setSession] = useState(() => localStorage.getItem(SESSION_KEY) || "");
+  const [sessionSelected, setSessionSelected] = useState(() => Boolean(localStorage.getItem(SESSION_KEY)));
   const [prompt, setPrompt] = useState("");
   const [sessionsOpen, setSessionsOpen] = useState(
     () => window.matchMedia("(min-width: 1024px)").matches
@@ -545,7 +582,9 @@ function App() {
   const [voiceTurns, setVoiceTurns] = useState(6);
   const [voiceResolved, setVoiceResolved] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const workspaceUploadRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const followTranscriptRef = useRef(true);
 
   const handleUnknownSession = useCallback(() => {
     localStorage.removeItem(SESSION_KEY);
@@ -558,6 +597,13 @@ function App() {
     messages,
     busy,
     pending,
+    questions,
+    permissions,
+    replyPermission,
+    compacting,
+    compactStatus,
+    compact,
+    replyQuestion,
     sessions,
     modelRouter,
     mcpServers,
@@ -567,9 +613,12 @@ function App() {
     refreshDiagnostics,
     correlateVoiceCall,
     workspaceEntries,
+    transferStatus,
     workspacePath,
     workspaceFile,
     browseWorkspace,
+    uploadWorkspaceFile,
+    downloadWorkspaceFile,
     openWorkspaceFile,
     live,
     error,
@@ -587,10 +636,12 @@ function App() {
   // Throttle scroll behavior: use instant scroll during high-frequency token deltas
   // to avoid layout thrashing, and smooth scroll on message boundaries.
   useEffect(() => {
-    endRef.current?.scrollIntoView({
-      behavior: hasLiveDeltas ? "instant" : "smooth"
-    });
-  }, [messages.length, hasLiveDeltas, busy]);
+    if (followTranscriptRef.current) {
+      endRef.current?.scrollIntoView({
+        behavior: hasLiveDeltas ? "instant" : "smooth"
+      });
+    }
+  }, [session, messages.length, hasLiveDeltas, busy]);
 
   useEffect(() => {
     if (!workspaceFile) return;
@@ -602,6 +653,7 @@ function App() {
   }, [workspaceFile]);
 
   const choose = useCallback((next: string) => {
+    followTranscriptRef.current = true;
     localStorage.setItem(SESSION_KEY, next);
     setSessionSelected(true);
     setSessionsOpen(false);
@@ -638,7 +690,7 @@ function App() {
         provider.models.map((model) => ({ providerId: provider.id, model }))
       ) ?? [];
 
-  const submit = async (whenBusy: "followUp" | "steer" = "followUp") => {
+  const submit = async (whenBusy: "followUp" | "steer" = busy ? "steer" : "followUp") => {
     const text = prompt.trim();
     if ((!text && pendingAttachments.length === 0) || !connected) return;
     const files = [...pendingAttachments];
@@ -663,12 +715,12 @@ function App() {
   const handleQuickReply = useCallback(
     (text: string) => {
       if (!connected) return;
-      submitPrompt(text, "followUp");
+      submitPrompt(text, busy ? "steer" : "followUp");
       if (!sessionSelected) {
         choose(ROOT_SESSION);
       }
     },
-    [connected, sessionSelected, choose, submitPrompt]
+    [connected, busy, sessionSelected, choose, submitPrompt]
   );
 
   const unseen = Object.entries(live).filter(
@@ -752,7 +804,7 @@ function App() {
           }}
           placeholder={
             busy
-              ? "Queue a follow-up, or steer the running Mizan coding agent..."
+              ? "Send guidance to the running agent..."
               : "Ask anything, delegate a subagent, or task Mizan Coding Agent..."
           }
           aria-label="Message Mizan Coding Agent"
@@ -799,6 +851,7 @@ function App() {
               <span>{activeModelShort}</span>
             </button>
 
+            <button type="button" disabled={!connected || busy || compacting} onClick={compact} title="تلخيص سياق المحادثة مع إبقاء الرسائل في السجل" className="rounded-full border border-[#C8A36A]/40 px-3 py-1 text-xs text-[#F7F4EC] disabled:opacity-40">{compacting ? "جاري التلخيص…" : "تلخيص السياق"}</button>
             {busy ? (
               <div className="flex items-center gap-1.5">
                 <button
@@ -1072,10 +1125,19 @@ function App() {
           <div className="mizan-workspace-browser mt-3 border-b border-[#C8A36A]/15 pb-3">
             <div className="mb-2 flex items-center justify-between px-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">Workspace</p>
+              <div className="flex items-center gap-1">
+              <input ref={workspaceUploadRef} type="file" className="hidden" aria-label="اختيار ملف للرفع" onChange={async (event) => {
+                const input=event.currentTarget;const file=input.files?.[0];input.value="";
+                if(!file)return;if(file.size>2*1024*1024){fail(new Error("الحد الأقصى للملف 2 ميجابايت"));return;}
+                try {uploadWorkspaceFile(workspacePath,file.name,await fileToBase64(file));}catch(error){fail(error);}
+              }} />
+              <button type="button" disabled={!connected} onClick={() => workspaceUploadRef.current?.click()} className="rounded-md px-2 py-1 text-xs text-[#C8A36A] disabled:opacity-40">رفع ملف</button>
               <button type="button" aria-label="Refresh workspace files" title="Refresh" onClick={() => browseWorkspace(workspacePath)} className="rounded-md p-1 text-[#C8A36A] hover:bg-[#082840]">
                 <RefreshIcon size={14} />
               </button>
+              </div>
             </div>
+            {transferStatus ? <p role="status" className="px-2 text-xs text-[#C4BAA6]">{transferStatus}</p> : null}
             <div className="mb-2 flex items-center gap-1 px-2">
               <button type="button" disabled={workspacePath === "/workspace"} onClick={() => browseWorkspace(workspaceParent)} className="rounded-md p-1 text-[#C8A36A] disabled:opacity-30" aria-label="Go to parent folder">
                 <CaretLeftIcon size={14} />
@@ -1086,8 +1148,8 @@ function App() {
               {workspaceEntries.length === 0 ? (
                 <p className="px-3 py-2 text-[11px] text-[#C4BAA6]/60">This folder is empty.</p>
               ) : workspaceEntries.map((entry) => (
+                <div key={entry.path} className="flex items-center">
                 <button
-                  key={entry.path}
                   type="button"
                   title={entry.path}
                   onClick={() => {
@@ -1103,6 +1165,8 @@ function App() {
                   {entry.isDirectory ? <FolderIcon size={14} className="shrink-0 text-[#C8A36A]" /> : <FileTextIcon size={14} className="shrink-0 text-[#C4BAA6]" />}
                   <span className="min-w-0 flex-1 truncate">{entry.name}{entry.isDirectory ? "/" : ""}</span>
                 </button>
+                {!entry.isDirectory ? <button type="button" disabled={!connected} onClick={() => downloadWorkspaceFile(entry.path)} aria-label={`تنزيل ${entry.name}`} className="shrink-0 px-2 py-1 text-xs text-[#C8A36A] disabled:opacity-40">تنزيل</button> : null}
+                </div>
               ))}
             </div>
           </div>
@@ -1602,6 +1666,9 @@ function App() {
                 </section>
               </div>
             </main>
+            {permissions.length > 0 ? <div className="max-h-56 shrink-0 overflow-y-auto px-4 pt-2" aria-live="polite"><div className="mx-auto max-w-3xl space-y-2">{permissions.map((request) => <section key={request.id} aria-label="طلب موافقة من الوكيل" className="rounded-xl border border-[#C8A36A]/50 bg-[#082840] p-4 text-[#F7F4EC]"><p className="font-semibold">الوكيل منتظر موافقتك</p><p className="mt-1 text-sm">{request.message || request.action}</p>{request.resources.length ? <ul className="mt-2 break-all text-xs">{request.resources.map((resource,index)=><li key={index}>{resource}</li>)}</ul> : null}<div className="mt-3 flex gap-2"><button type="button" onClick={()=>replyPermission(request.id,"once")} className="rounded bg-[#C8A36A] px-3 py-2 text-[#07111A]">وافق مرة واحدة</button><button type="button" onClick={()=>replyPermission(request.id,"reject")} className="rounded border border-[#C8A36A] px-3 py-2">ارفض</button></div></section>)}</div></div> : null}
+            {compactStatus ? <p role="status" className="px-5 text-xs text-[#C4BAA6]">{compactStatus}</p> : null}
+            {questions.length > 0 ? <div className="max-h-72 shrink-0 overflow-y-auto px-4 pt-2" aria-live="polite"><div className="mx-auto max-w-3xl space-y-2">{questions.map((question) => <QuestionCard key={question.id} form={question} onReply={replyQuestion} />)}</div></div> : null}
             <div className="shrink-0 px-4 pt-2 pb-1">
               <div className="mx-auto max-w-3xl">{renderComposer()}</div>
             </div>
@@ -1674,6 +1741,10 @@ function App() {
             <main
               role="tabpanel"
               aria-label="Conversation transcript"
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                followTranscriptRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+              }}
               className="mizan-chat-transcript min-h-0 flex-1 overflow-y-auto"
             >
               <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
@@ -1729,6 +1800,9 @@ function App() {
               </div>
             </main>
 
+            {permissions.length > 0 ? <div className="max-h-56 shrink-0 overflow-y-auto px-4 pt-2" aria-live="polite"><div className="mx-auto max-w-3xl space-y-2">{permissions.map((request) => <section key={request.id} aria-label="طلب موافقة من الوكيل" className="rounded-xl border border-[#C8A36A]/50 bg-[#082840] p-4 text-[#F7F4EC]"><p className="font-semibold">الوكيل منتظر موافقتك</p><p className="mt-1 text-sm">{request.message || request.action}</p>{request.resources.length ? <ul className="mt-2 break-all text-xs">{request.resources.map((resource,index)=><li key={index}>{resource}</li>)}</ul> : null}<div className="mt-3 flex gap-2"><button type="button" onClick={()=>replyPermission(request.id,"once")} className="rounded bg-[#C8A36A] px-3 py-2 text-[#07111A]">وافق مرة واحدة</button><button type="button" onClick={()=>replyPermission(request.id,"reject")} className="rounded border border-[#C8A36A] px-3 py-2">ارفض</button></div></section>)}</div></div> : null}
+            {compactStatus ? <p role="status" className="px-5 text-xs text-[#C4BAA6]">{compactStatus}</p> : null}
+            {questions.length > 0 ? <div className="max-h-72 shrink-0 overflow-y-auto px-4 pt-2" aria-live="polite"><div className="mx-auto max-w-3xl space-y-2">{questions.map((question) => <QuestionCard key={question.id} form={question} onReply={replyQuestion} />)}</div></div> : null}
             <div className="shrink-0 px-4 pt-2 pb-1">
               <div className="mx-auto max-w-3xl">{renderComposer()}</div>
             </div>

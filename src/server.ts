@@ -1,3 +1,6 @@
+import { createInstalledSkillsPlugin } from "./installed-skills";
+import { uploadWorkspaceFile, downloadWorkspaceFile } from "./workspace-transfer";
+import { createModernWebGuidancePlugin } from "./modern-web-guidance";
 import { DurableObject } from "cloudflare:workers";
 import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
 import { WorkerJavaScriptBackend } from "@cloudflare/computer/backends/worker-javascript";
@@ -97,6 +100,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
               (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
           }),
           createSubagentPlugin(this.workspace, this.diagnostics),
+          createModernWebGuidancePlugin(),
+          createInstalledSkillsPlugin(),
           createOperationalToolsPlugin(this.workspace, this.env, this.ctx.id.toString()),
           ...(this.env.MIZAN_DEV_SANDBOX
             ? [
@@ -148,6 +153,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
         }
         return { content, size: metadata.size, modifiedAt: metadata.mtime };
       },
+      uploadDirect: async (directory, name, bytes) => uploadWorkspaceFile(this.workspace.fs, Boolean(this.env.CODING_AGENT_AUTH_TOKEN?.trim()), directory, name, bytes),
+      download: async (path) => downloadWorkspaceFile(this.workspace.fs, Boolean(this.env.CODING_AGENT_AUTH_TOKEN?.trim()), path),
       upload: async (name, bytes) => {
         const safeName = name
           .normalize("NFKC")

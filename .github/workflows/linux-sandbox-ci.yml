@@ -44,6 +44,9 @@ jobs:
       - name: Mizan MCP bridge tests
         run: npm run test:mcp
 
+      - name: Agent feature tests
+        run: npm run test:features
+
       - name: Generate Wrangler types
         run: npm run types
 
