@@ -518,9 +518,9 @@ async function fileToBase64(file: File): Promise<string> {
 
 function App() {
   const [object] = useState(getObject);
-  // Start in a neutral welcome state; do not restore the previous transcript.
-  const [session, setSession] = useState("");
-  const [sessionSelected, setSessionSelected] = useState(false);
+  // Reopen the selected conversation after a refresh or subagent update.
+  const [session, setSession] = useState(() => localStorage.getItem(SESSION_KEY) || "");
+  const [sessionSelected, setSessionSelected] = useState(() => Boolean(localStorage.getItem(SESSION_KEY)));
   const [prompt, setPrompt] = useState("");
   const [sessionsOpen, setSessionsOpen] = useState(
     () => window.matchMedia("(min-width: 1024px)").matches
@@ -546,6 +546,7 @@ function App() {
   const [voiceResolved, setVoiceResolved] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const followTranscriptRef = useRef(true);
 
   const handleUnknownSession = useCallback(() => {
     localStorage.removeItem(SESSION_KEY);
@@ -587,10 +588,12 @@ function App() {
   // Throttle scroll behavior: use instant scroll during high-frequency token deltas
   // to avoid layout thrashing, and smooth scroll on message boundaries.
   useEffect(() => {
-    endRef.current?.scrollIntoView({
-      behavior: hasLiveDeltas ? "instant" : "smooth"
-    });
-  }, [messages.length, hasLiveDeltas, busy]);
+    if (followTranscriptRef.current) {
+      endRef.current?.scrollIntoView({
+        behavior: hasLiveDeltas ? "instant" : "smooth"
+      });
+    }
+  }, [session, messages.length, hasLiveDeltas, busy]);
 
   useEffect(() => {
     if (!workspaceFile) return;
@@ -602,6 +605,7 @@ function App() {
   }, [workspaceFile]);
 
   const choose = useCallback((next: string) => {
+    followTranscriptRef.current = true;
     localStorage.setItem(SESSION_KEY, next);
     setSessionSelected(true);
     setSessionsOpen(false);
@@ -1674,6 +1678,10 @@ function App() {
             <main
               role="tabpanel"
               aria-label="Conversation transcript"
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                followTranscriptRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+              }}
               className="mizan-chat-transcript min-h-0 flex-1 overflow-y-auto"
             >
               <div className="mx-auto max-w-3xl space-y-5 px-5 py-6">
