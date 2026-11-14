@@ -9,13 +9,13 @@
     "build": "vite build",
     "deploy": "vite build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types env.d.ts --include-runtime false"
+    "types": "wrangler types env.d.ts --include-runtime false",
+    "test:mcp": "node --experimental-strip-types --test test/mcp-http.test.mjs"
   },
   "dependencies": {
     "@cloudflare/computer": "^0.8.0",
     "@cloudflare/kumo": "^2.6.0",
     "@cloudflare/sandbox": "1.0.3",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@opencode/plugin": "2.0.24",
     "@opencode/sdk": "2.0.24",
     "@phosphor-icons/react": "^2.1.10",
@@ -23,8 +23,7 @@
     "agents": "*",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "streamdown": "^2.5.0",
-    "zod": "^4.6.7"
+    "streamdown": "^2.5.0"
   },
   "devDependencies": {
     "@babel/core": "^8.1.0",
@@ -37,6 +36,7 @@
     "tailwindcss": "^4.3.2",
     "typescript": "^6.0.3",
     "vite": "^8.1.6",
-    "wrangler": "^4.157.0"
+    "wrangler": "^4.145.0",
+    "ws": "^8.21.0"
   }
 }
