@@ -109,6 +109,7 @@ export interface DiagnosticsEnv {
   readonly MIZAN_DEV_SANDBOX?: unknown;
   readonly MIZAN_VOICE_AGENT?: Fetcher;
   readonly MIZAN_VOICE_AGENT_URL?: string;
+  readonly STUDIO_API_TOKEN?: string;
   readonly GITHUB_TOKEN?: string;
   readonly GITHUB_ALLOWED_REPOS?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
@@ -669,6 +670,116 @@ export class MizanDiagnosticsEngine {
       }
     };
   }
+
+  async #callStudioOps(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+    const start = performance.now();
+    const headers = new Headers(init.headers);
+    headers.set("Accept", "application/json");
+    if (init.body && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const token = this.#env.STUDIO_API_TOKEN?.trim();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+
+    // Prefer Service Binding over URL when both are configured
+    if (this.#env.MIZAN_VOICE_AGENT && typeof this.#env.MIZAN_VOICE_AGENT.fetch === "function") {
+      try {
+        const res = await this.#env.MIZAN_VOICE_AGENT.fetch(
+          new Request(`https://mizan-voice-studio-dev.internal${path}`, { ...init, headers })
+        );
+        const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+        const data = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as Record<
+          string,
+          unknown
+        >;
+        this.recordSpan({
+          category: "voice_agent",
+          operation: `studio_binding:${path}`,
+          durationMs: latencyMs,
+          ok: res.ok && data.ok !== false,
+          ...(res.ok ? {} : { error: `HTTP ${res.status}` })
+        });
+        return { ...data, connectionMode: "service_binding", status: res.status };
+      } catch (err) {
+        const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.recordSpan({
+          category: "voice_agent",
+          operation: `studio_binding:${path}`,
+          durationMs: latencyMs,
+          ok: false,
+          error: msg
+        });
+        return { ok: false, connectionMode: "service_binding", error: clean(msg, 180) };
+      }
+    }
+
+    const baseUrl = this.#env.MIZAN_VOICE_AGENT_URL?.trim();
+    if (baseUrl) {
+      try {
+        const target = new URL(path, baseUrl).toString();
+        const res = await fetch(target, {
+          ...init,
+          headers,
+          signal: AbortSignal.timeout(8000)
+        });
+        const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+        const data = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as Record<
+          string,
+          unknown
+        >;
+        this.recordSpan({
+          category: "voice_agent",
+          operation: `studio_url:${path}`,
+          durationMs: latencyMs,
+          ok: res.ok && data.ok !== false,
+          ...(res.ok ? {} : { error: `HTTP ${res.status}` })
+        });
+        return { ...data, connectionMode: "remote_url", status: res.status };
+      } catch (err) {
+        const latencyMs = Math.round((performance.now() - start) * 100) / 100;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.recordSpan({
+          category: "voice_agent",
+          operation: `studio_url:${path}`,
+          durationMs: latencyMs,
+          ok: false,
+          error: msg
+        });
+        return { ok: false, connectionMode: "remote_url", error: clean(msg, 180) };
+      }
+    }
+
+    return {
+      ok: false,
+      connectionMode: "unconfigured",
+      error:
+        "Neither MIZAN_VOICE_AGENT Service Binding nor MIZAN_VOICE_AGENT_URL is configured for mizan-voice-studio-dev."
+    };
+  }
+
+  async fetchStudioStatus(): Promise<Record<string, unknown>> {
+    return this.#callStudioOps("/api/ops/status", { method: "GET" });
+  }
+
+  async simulateStudioTurn(tenantId: string, message: string): Promise<Record<string, unknown>> {
+    return this.#callStudioOps("/api/ops/agents/simulate-turn", {
+      method: "POST",
+      body: JSON.stringify({
+        tenantId: clean(tenantId, 64),
+        message: clean(message, 1000)
+      })
+    });
+  }
+
+  async runStudioGates(): Promise<Record<string, unknown>> {
+    return this.#callStudioOps("/api/ops/gates/run", {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+  }
 }
 
 export function createDiagnosticsPlugin(
@@ -761,6 +872,73 @@ export function createDiagnosticsPlugin(
                 null,
                 2
               )
+            };
+          }
+        });
+
+        editor.add({
+          name: "studio_status",
+          description:
+            "Read-only status check of `mizan-voice-studio-dev` (`/api/ops/status`): lists active dev agents, immutable version pointers, locked prompt layers, recent turn traces, and quality gate results. Publish, activate, and export remain human-only.",
+          input: {
+            type: "object",
+            properties: {}
+          },
+          options: { codemode: false },
+          async execute() {
+            const status = await engine.fetchStudioStatus();
+            return {
+              content: JSON.stringify(status, null, 2)
+            };
+          }
+        });
+
+        editor.add({
+          name: "studio_simulate_turn",
+          description:
+            "Run a simulated voice turn on `mizan-voice-studio-dev` (`/api/ops/agents/simulate-turn`) using the shared turn engine. Returns PII-scrubbed input, Arabic output guard violations, active config version, and LLM latency.",
+          input: {
+            type: "object",
+            properties: {
+              tenant_id: {
+                type: "string",
+                description: "Target tenant slug in `mizan-voice-studio-dev` (e.g., 'alex-pilot-01')."
+              },
+              message: {
+                type: "string",
+                description: "Caller utterance in Egyptian Arabic or English to simulate."
+              }
+            },
+            required: ["tenant_id", "message"]
+          },
+          options: { codemode: false },
+          async execute(input) {
+            const args =
+              typeof input === "object" && input !== null
+                ? (input as Record<string, unknown>)
+                : {};
+            const tenantId = typeof args.tenant_id === "string" ? args.tenant_id : "alex-pilot-01";
+            const message = typeof args.message === "string" ? args.message : "";
+            const result = await engine.simulateStudioTurn(tenantId, message);
+            return {
+              content: JSON.stringify(result, null, 2)
+            };
+          }
+        });
+
+        editor.add({
+          name: "studio_run_gates",
+          description:
+            "Execute deterministic CI/CD quality gates on `mizan-voice-studio-dev` (`/api/ops/gates/run`): checks Egyptian PII scrubber, Arabic output guard, tenant D1 isolation, and runtime secret readiness.",
+          input: {
+            type: "object",
+            properties: {}
+          },
+          options: { codemode: false },
+          async execute() {
+            const gates = await engine.runStudioGates();
+            return {
+              content: JSON.stringify(gates, null, 2)
             };
           }
         });

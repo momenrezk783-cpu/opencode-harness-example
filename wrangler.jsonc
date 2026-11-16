@@ -32,10 +32,10 @@
     { "tag": "v1", "new_sqlite_classes": ["OpenCodeAgent"] },
     { "tag": "v2", "new_sqlite_classes": ["MizanDevSandbox"] }
   ],
-  // Optional Service Binding to the internal Mizan Voice Agent Worker (`mizan-consult`).
-  // Uncomment when `mizan-consult` is deployed in the same Cloudflare account:
+  // Optional Service Binding to `mizan-voice-studio-dev` (preferred in dev) or `mizan-consult`.
+  // When both Service Binding and MIZAN_VOICE_AGENT_URL are set, the Service Binding is preferred.
   // "services": [
-  //   { "binding": "MIZAN_VOICE_AGENT", "service": "mizan-consult" }
+  //   { "binding": "MIZAN_VOICE_AGENT", "service": "mizan-voice-studio-dev" }
   // ],
   "observability": { "enabled": true }
 }

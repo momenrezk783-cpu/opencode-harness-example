@@ -506,3 +506,90 @@ test("createLinuxSandboxPlugin syncs /workspace files bidirectionally and return
   assert.equal(receivedOpts.cwd, "/workspace/app");
   assert.equal(workspaceMap.get("/workspace/output.txt"), "generated-by-linux-exec");
 });
+
+test("Studio bridge tools (studio_status, studio_simulate_turn, studio_run_gates) prefer Service Binding and exclude human-only publish/activate/export", async () => {
+  const requests = [];
+  const mockStudioBinding = {
+    async fetch(req) {
+      const url = new URL(req.url);
+      requests.push({
+        path: url.pathname,
+        method: req.method,
+        auth: req.headers.get("Authorization"),
+        body: req.method === "POST" ? await req.json() : null
+      });
+      if (url.pathname === "/api/ops/status") {
+        return new Response(
+          JSON.stringify({ ok: true, environment: "staging", runtimeVersion: "v2.2.0-studio-dev", agents: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.pathname === "/api/ops/agents/simulate-turn") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            configVersion: 2,
+            scrubbedInput: "رقمي [رقم موبايل]",
+            reply: "أهلاً بيك، المواعيد من 10 لـ 10.",
+            guardViolations: []
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.pathname === "/api/ops/gates/run") {
+        return new Response(
+          JSON.stringify({ ok: true, gates: [{ id: "pii_scrubber", status: "PASSED" }] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 404 });
+    }
+  };
+
+  const engine = new MizanDiagnosticsEngine({
+    AI: {},
+    LOADER: {},
+    MIZAN_VOICE_AGENT: mockStudioBinding,
+    MIZAN_VOICE_AGENT_URL: "https://fallback-should-not-be-used.example.com",
+    STUDIO_API_TOKEN: "secret-studio-bearer-token-123456"
+  });
+
+  const tools = new Map();
+  const plugin = createDiagnosticsPlugin(engine);
+  await plugin.setup({
+    tool: {
+      async transform(cb) {
+        cb({
+          add(def) {
+            tools.set(def.name, def);
+          }
+        });
+      }
+    }
+  });
+
+  assert.equal(tools.has("studio_status"), true);
+  assert.equal(tools.has("studio_simulate_turn"), true);
+  assert.equal(tools.has("studio_run_gates"), true);
+  assert.equal(tools.has("studio_publish"), false, "publish must remain human-only");
+  assert.equal(tools.has("studio_activate"), false, "activate must remain human-only");
+  assert.equal(tools.has("studio_export"), false, "export must remain human-only");
+
+  const st = JSON.parse((await tools.get("studio_status").execute({})).content);
+  assert.equal(st.ok, true);
+  assert.equal(st.connectionMode, "service_binding");
+
+  const sim = JSON.parse(
+    (await tools.get("studio_simulate_turn").execute({ tenant_id: "alex-pilot-01", message: "رقمي 01012345678" }))
+      .content
+  );
+  assert.equal(sim.ok, true);
+  assert.equal(sim.configVersion, 2);
+
+  const gates = JSON.parse((await tools.get("studio_run_gates").execute({})).content);
+  assert.equal(gates.ok, true);
+
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].auth, "Bearer secret-studio-bearer-token-123456");
+  assert.equal(requests[1].body.tenantId, "alex-pilot-01");
+});
