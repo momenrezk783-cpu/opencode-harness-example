@@ -524,11 +524,13 @@ export class OpenCodeSessionSockets {
         }
         await this.#unwatch(message.sessionId);
         this.#snapshots.delete(message.sessionId);
-        const handle = this.#harness.session(message.sessionId);
-        if (typeof (handle as { delete?: () => Promise<void> }).delete !== "function") {
+        const handle = this.#harness.session(message.sessionId) as unknown as {
+          delete?: () => Promise<void>;
+        };
+        if (typeof handle.delete !== "function") {
           throw new Error("Session deletion is not supported by the current harness runtime");
         }
-        await (handle as { delete: () => Promise<void> }).delete();
+        await handle.delete();
         const sessions = await this.#harness.sessions.list();
         for (const socket of this.#getWebSockets()) {
           send(socket, { type: "sessions", sessions });

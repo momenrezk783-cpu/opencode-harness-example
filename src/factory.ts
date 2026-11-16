@@ -851,7 +851,7 @@ export class MizanFactoryEngine {
     data.traces = [trace, ...data.traces].slice(0, 40);
     data.lastSimulation = trace;
     this.#diagnostics?.recordSpan({
-      category: "voice_probe",
+      category: "voice_agent_rpc",
       operation: `factory_simulate:${project.slug}@v${versionObj.version}`,
       durationMs: llmMs,
       ok: true
@@ -1071,7 +1071,8 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
           },
           options: { codemode: false },
           async execute() {
-            return await factory.getSnapshot();
+            const snapshot = await factory.getSnapshot();
+            return { content: JSON.stringify(snapshot, null, 2) };
           }
         });
 
@@ -1128,10 +1129,16 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
               typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
             if (args.confirmed !== true) {
               return {
-                ok: false,
-                status: "CONFIRMATION_REQUIRED",
-                message:
-                  "Present the proposed project configuration/version diff to the user and re-invoke `factory_upsert_project` with `confirmed: true` after approval."
+                content: JSON.stringify(
+                  {
+                    ok: false,
+                    status: "CONFIRMATION_REQUIRED",
+                    message:
+                      "Present the proposed project configuration/version diff to the user and re-invoke `factory_upsert_project` with `confirmed: true` after approval."
+                  },
+                  null,
+                  2
+                )
               };
             }
             const snapshot = await factory.publishVersion({
@@ -1153,8 +1160,14 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
               createdBy: "opencode-agent"
             });
             return {
-              ok: true,
-              project: snapshot.projects.find((p) => p.slug === String(args.slug ?? ""))
+              content: JSON.stringify(
+                {
+                  ok: true,
+                  project: snapshot.projects.find((p) => p.slug === String(args.slug ?? ""))
+                },
+                null,
+                2
+              )
             };
           }
         });
@@ -1183,18 +1196,20 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
             const slug = String(args.slug ?? "alex-pilot-01");
             const message = String(args.message ?? "");
             if (typeof args.version === "number" && typeof args.compareWithVersion === "number") {
-              return await factory.compareVersionsAB({
+              const ab = await factory.compareVersionsAB({
                 slug,
                 message,
                 versionA: args.version,
                 versionB: args.compareWithVersion
               });
+              return { content: JSON.stringify(ab, null, 2) };
             }
-            return await factory.simulateTurn({
+            const trace = await factory.simulateTurn({
               slug,
               message,
               ...(typeof args.version === "number" ? { version: args.version } : {})
             });
+            return { content: JSON.stringify(trace, null, 2) };
           }
         });
 
@@ -1213,7 +1228,8 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
             const args =
               typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
             const slug = typeof args.slug === "string" ? args.slug : undefined;
-            return await factory.runGates(slug);
+            const report = await factory.runGates(slug);
+            return { content: JSON.stringify(report, null, 2) };
           }
         });
 
@@ -1233,10 +1249,11 @@ export function createFactoryPlugin(factory: MizanFactoryEngine): Plugin.Plugin 
           async execute(raw) {
             const args =
               typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-            return await factory.exportSignedBundle(
+            const bundle = await factory.exportSignedBundle(
               String(args.slug ?? "alex-pilot-01"),
               typeof args.version === "number" ? args.version : undefined
             );
+            return { content: JSON.stringify(bundle, null, 2) };
           }
         });
       });

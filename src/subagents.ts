@@ -333,7 +333,9 @@ export class SubagentTaskManager {
     }
     if (terminate) {
       await this.#harness.session(task.sessionId).abort().catch(() => undefined);
-      await this.#harness.session(task.sessionId).delete().catch(() => undefined);
+      await (this.#harness.session(task.sessionId) as unknown as { delete?: () => Promise<void> })
+        .delete?.()
+        .catch(() => undefined);
       this.#update(taskId, { status: "stopped", question: undefined, result: (task.result ?? "") + `\n[terminated] ${reply}` });
       return this.#tasks.get(taskId)!;
     }
@@ -358,7 +360,9 @@ export class SubagentTaskManager {
     const task = this.#tasks.get(taskId);
     if (!task) throw new Error(`Subagent task "${taskId}" not found`);
     await this.#harness.session(task.sessionId).abort().catch(() => undefined);
-    await this.#harness.session(task.sessionId).delete().catch(() => undefined);
+    await (this.#harness.session(task.sessionId) as unknown as { delete?: () => Promise<void> })
+      .delete?.()
+      .catch(() => undefined);
     this.#update(taskId, { status: "stopped", question: undefined });
     return this.#tasks.get(taskId)!;
   }
@@ -444,7 +448,7 @@ export function createSubagentPlugin(
                 `Unknown subagent role "${String(role)}". Valid roles: ${Object.keys(SUBAGENT_DEFINITIONS).join(", ")}`
               );
             }
-            const task = clean(args.task, 500);
+            const task = clean(String(args.task ?? ""), 500);
             if (!task) {
               throw new Error("A non-empty subagent task description is required.");
             }

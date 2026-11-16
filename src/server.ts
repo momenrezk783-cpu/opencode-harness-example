@@ -37,7 +37,11 @@ import {
   MizanDiagnosticsEngine
 } from "./diagnostics";
 import { createFactoryPlugin, MizanFactoryEngine } from "./factory";
-import { createSubagentPlugin, SubagentTaskManager } from "./subagents";
+import {
+  createSubagentPlugin,
+  SUBAGENT_DEFINITIONS,
+  SubagentTaskManager
+} from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -71,7 +75,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
     this.env as never,
     this.diagnostics
   );
-  readonly harness = new OpenCodeHarness({
+  readonly harness: OpenCodeHarness = new OpenCodeHarness({
     opencode: ({ storage }) =>
       OpenCodeWorkerd.create({
         // The object's storage, with OpenCode's tables under `opencode_`.
@@ -132,7 +136,11 @@ export class OpenCodeAgent extends DurableObject<Env> {
   });
 
   // App glue, not the harness: how this app puts sessions on a socket.
-  readonly subagents = new SubagentTaskManager(this.workspace, this.diagnostics, this.harness);
+  readonly subagents: SubagentTaskManager = new SubagentTaskManager(
+    this.workspace,
+    this.diagnostics,
+    this.harness
+  );
 
   readonly sockets = new OpenCodeSessionSockets(
     this.harness,
