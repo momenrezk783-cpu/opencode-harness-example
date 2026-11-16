@@ -5,12 +5,18 @@ import {
 } from "@cloudflare/computer/tools/pi-ai";
 import type { Plugin } from "@opencode/plugin";
 import { JAVASCRIPT_BACKEND } from "./workspace";
+import type { MizanDevSandbox } from "../mizan-linux-sandbox/index.js";
+import {
+  applySandboxFilesToWorkspace,
+  collectWorkspaceFiles
+} from "../mizan-linux-sandbox/index.js";
 
 export interface OperationalToolsEnv {
   readonly GITHUB_TOKEN?: string;
   readonly GITHUB_ALLOWED_REPOS?: string;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly CLOUDFLARE_ACCOUNT_ID?: string;
+  readonly MIZAN_DEV_SANDBOX?: DurableObjectNamespace<MizanDevSandbox>;
 }
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -21,8 +27,18 @@ export const SHELL_COMMAND_ALLOWLIST = [
   "ls",
   "cat",
   "pwd",
+  "find",
+  "grep",
+  "head",
+  "tail",
+  "wc",
+  "stat",
+  "echo",
   "git",
+  "node",
   "npm",
+  "npx",
+  "python3",
   "wrangler"
 ] as const;
 

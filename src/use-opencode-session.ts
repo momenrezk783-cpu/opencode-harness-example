@@ -1,10 +1,12 @@
+import type { PermissionRequest } from "./permission-requests";
+import type { QuestionForm } from "./questions";
 import type {
   OpenCodeMessage,
   OpenCodePendingOperation,
   OpenCodeSessionInfo
 } from "agents/harness/opencode";
 import { useAgent } from "agents/react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type {
   ClientMessage,
   FactoryStateSnapshot,
@@ -73,6 +75,10 @@ export function partTexts(
 }
 
 type State = {
+  readonly permissions: readonly PermissionRequest[];
+  readonly compacting: boolean;
+  readonly compactStatus: string;
+  readonly questions: readonly QuestionForm[];
   readonly status: ConnectionStatus;
   readonly messages: readonly OpenCodeMessage[];
   readonly busy: boolean;
@@ -83,8 +89,10 @@ type State = {
   readonly diagnostics: DiagnosticsReport | undefined;
   readonly voiceCorrelation: VoiceCallCorrelationReport | undefined;
   readonly factoryState: FactoryStateSnapshot | undefined;
+  readonly subagentTasks: readonly import("./protocol").SubagentTaskView[];
   readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
   readonly workspacePath: string;
+  readonly transferStatus: string;
   readonly workspaceFile: { path: string; content: string; size: number; modifiedAt: number } | undefined;
   /** Live deltas by assistant message id, until a snapshot catches up. */
   readonly live: Readonly<Record<string, LiveText>>;
@@ -92,6 +100,10 @@ type State = {
 };
 
 const INITIAL_STATE: State = {
+  permissions: [],
+  compacting: false,
+  compactStatus: "",
+  questions: [],
   status: "connecting",
   messages: [],
   busy: false,
@@ -102,8 +114,10 @@ const INITIAL_STATE: State = {
   diagnostics: undefined,
   voiceCorrelation: undefined,
   factoryState: undefined,
+  subagentTasks: [],
   workspaceEntries: [],
   workspacePath: "/workspace",
+  transferStatus: "",
   workspaceFile: undefined,
   live: {},
   error: undefined
@@ -159,7 +173,7 @@ export function useOpenCodeSession(
     name: object,
     query: session ? { session } : { session: "", welcome: "1" },
     onOpen: () => setState((current) => ({ ...current, status: "open" })),
-    onClose: () => setState((current) => ({ ...current, status: "closed" })),
+    onClose: () => setState((current) => ({ ...current, status: "closed", compacting:false, compactStatus:current.compacting ? "انقطع الاتصال أثناء التلخيص؛ تحقق من النتيجة بعد إعادة الاتصال." : current.compactStatus })),
     onMessage: (event) => {
       let message: ServerMessage;
       try {
@@ -168,6 +182,15 @@ export function useOpenCodeSession(
         return;
       }
       switch (message.type) {
+        case "permissions_state":
+          if(message.session === session) setState((current) => ({...current,permissions:message.permissions}));
+          return;
+        case "compact_state":
+          if (message.session === session) setState((current) => ({...current, compacting:message.status === "running", compactStatus:message.status === "running" ? "جاري تلخيص المحادثة…" : message.status === "completed" ? "تم تلخيص سياق المحادثة؛ الرسائل محفوظة في السجل." : "تعذر التلخيص؛ الرسائل والسياق كما هما."}));
+          return;
+        case "questions_state":
+          if (message.session === session) setState((current) => ({ ...current, questions: message.questions }));
+          return;
         case "sessions":
           setState((current) => ({ ...current, sessions: message.sessions }));
           return;
@@ -189,6 +212,19 @@ export function useOpenCodeSession(
             factoryState: message.state,
             error: undefined
           }));
+        case "subagents_state":
+          setState((current) => ({ ...current, subagentTasks: message.tasks }));
+          return;
+        case "workspace_downloaded": {
+          const bytes = Uint8Array.from(atob(message.contentBase64), (character) => character.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], {type:"application/octet-stream"}));
+          const link = document.createElement("a"); link.href = url; link.download = message.name; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setState((current) => ({...current, transferStatus:`تم تنزيل ${message.name}`}));
+          return;
+        }
+        case "workspace_transfer_status":
+          setState((current) => ({...current, transferStatus:message.message}));
           return;
         case "workspace_files":
           setState((current) => ({
@@ -283,6 +319,25 @@ export function useOpenCodeSession(
     [agent]
   );
 
+  useEffect(() => {
+    if (state.status !== "open") return;
+    if (!state.busy) { setState((current) => current.questions.length || current.permissions.length ? {...current, questions: [], permissions: []} : current); return; }
+    const poll = () => {send({ type: "questions_list" });send({type:"permissions_list"});};
+    poll();
+    const timer = setInterval(poll, 2500);
+    return () => clearInterval(timer);
+  }, [state.status, state.busy, session, send]);
+  const compact = useCallback(() => {
+    setState((current) => ({...current, compacting:true, compactStatus:"جاري تلخيص المحادثة…"}));
+    send({type:"compact",id:crypto.randomUUID()});
+  }, [send]);
+  const replyPermission = useCallback((requestId:string,decision:"once"|"reject") => {
+    send({type:"permission_reply",id:crypto.randomUUID(),requestId,decision});
+  }, [send]);
+  const replyQuestion = useCallback((formId:string, answer:Record<string,string|string[]>) => {
+    send({type:"question_reply",id:crypto.randomUUID(),formId,answer});
+  }, [send]);
+
   /** Idle: starts a run. Busy: queued as a follow-up, or steers the run. */
   const submit = useCallback(
     (
@@ -328,6 +383,9 @@ export function useOpenCodeSession(
     (path = "/workspace") => send({ type: "workspace_list", id: crypto.randomUUID(), path }),
     [send]
   );
+
+  const uploadWorkspaceFile = useCallback((directory:string,name:string,contentBase64:string) => send({type:"workspace_upload",id:crypto.randomUUID(),directory,name,contentBase64}),[send]);
+  const downloadWorkspaceFile = useCallback((path:string) => send({type:"workspace_download",id:crypto.randomUUID(),path}),[send]);
 
   const openWorkspaceFile = useCallback(
     (path: string) => send({ type: "workspace_read", id: crypto.randomUUID(), path }),
@@ -466,6 +524,42 @@ export function useOpenCodeSession(
     [agent, send]
   );
 
+  const removeSession = useCallback(
+    (sessionId: string) =>
+      new Promise<void>((resolve, reject) => {
+        const id = crypto.randomUUID();
+        const done = () => {
+          clearTimeout(timer);
+          agent.removeEventListener("message", onMessage);
+          agent.removeEventListener("close", onClose);
+        };
+        const onClose = () => {
+          done();
+          reject(new Error("The connection closed before the session was deleted"));
+        };
+        const onMessage = (event: MessageEvent) => {
+          let message: ServerMessage;
+          try {
+            message = JSON.parse(String(event.data)) as ServerMessage;
+          } catch {
+            return;
+          }
+          if (!("id" in message) || message.id !== id) return;
+          done();
+          if (message.type === "error") reject(new Error(message.message));
+          else resolve();
+        };
+        const timer = setTimeout(() => {
+          done();
+          reject(new Error("Deleting the session timed out"));
+        }, 30_000);
+        agent.addEventListener("message", onMessage);
+        agent.addEventListener("close", onClose);
+        send({ type: "delete", id, sessionId });
+      }),
+    [agent, send]
+  );
+
   /** Show an error from an action the server never answered. */
   const fail = useCallback((error: unknown) => {
     setState((current) => ({
@@ -478,16 +572,37 @@ export function useOpenCodeSession(
     setState((current) => ({ ...current, error: undefined }));
   }, []);
 
+  const refreshSubagents = useCallback(
+    () => send({ type: "subagents_list", id: crypto.randomUUID() }),
+    [send]
+  );
+  const replySubagentTask = useCallback(
+    (taskId: string, reply: string, terminate = false) =>
+      send({ type: "subagent_reply", id: crypto.randomUUID(), taskId, reply, terminate }),
+    [send]
+  );
+  const destroySubagentTask = useCallback(
+    (taskId: string) =>
+      send({ type: "subagent_destroy", id: crypto.randomUUID(), taskId }),
+    [send]
+  );
+
   return {
     ...state,
+    replyQuestion,
+    replyPermission,
+    compact,
     submit,
     abort,
     create,
+    removeSession,
     setModelPolicy,
     manageMcp,
     refreshDiagnostics,
     correlateVoiceCall,
     browseWorkspace,
+    uploadWorkspaceFile,
+    downloadWorkspaceFile,
     openWorkspaceFile,
     refreshFactory,
     publishFactoryProject,
@@ -497,6 +612,9 @@ export function useOpenCodeSession(
     simulateFactoryTurn,
     runFactoryGates,
     exportFactoryBundle,
+    refreshSubagents,
+    replySubagentTask,
+    destroySubagentTask,
     fail,
     clearError
   };

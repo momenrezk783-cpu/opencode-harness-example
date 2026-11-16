@@ -1,3 +1,6 @@
+import { listPermissions, replyPermission } from "./permission-requests";
+import { compactSession } from "./compact-session";
+import { listQuestionForms, replyQuestionForm } from "./questions";
 import type { Connection, ConnectionContext } from "agents/lifecycle";
 import type { WebSocketMessage, WebSocketsOptions } from "agents/websockets";
 import {
@@ -42,6 +45,8 @@ export interface SessionWorkspaceBridge {
   list(path: string): Promise<Array<{ name: string; path: string; isDirectory: boolean; size?: number }>>;
   read(path: string): Promise<{ content: string; size: number; modifiedAt: number }>;
   upload(name: string, bytes: Uint8Array): Promise<{ path: string; size: number }>;
+  uploadDirect(directory:string, name:string, bytes:Uint8Array): Promise<{path:string;size:number}>;
+  download(path:string): Promise<{name:string;bytes:Uint8Array}>;
 }
 
 export interface SessionDiagnosticsBridge {
@@ -67,6 +72,11 @@ export interface SessionFactoryBridge {
   }): Promise<FactoryStateSnapshot>;
   runGates(slug?: string): Promise<FactoryStateSnapshot>;
   exportBundle(slug: string, version?: number): Promise<FactoryStateSnapshot>;
+export interface SessionSubagentBridge {
+  list(): readonly import("./protocol").SubagentTaskView[];
+  reply(taskId: string, reply: string, terminate?: boolean): Promise<import("./protocol").SubagentTaskView>;
+  destroy(taskId: string): Promise<import("./protocol").SubagentTaskView>;
+  setOnChange(cb: (tasks: readonly import("./protocol").SubagentTaskView[]) => void): void;
 }
 
 const MAX_ATTACHMENT_COUNT = 3;
@@ -195,12 +205,14 @@ function parse(raw: WebSocketMessage): ClientMessage | undefined {
  */
 export class OpenCodeSessionSockets {
   readonly #harness: OpenCodeHarness;
+  readonly #compacting = new Set<string>();
   readonly #getWebSockets: (tag?: string) => WebSocket[];
   readonly #modelRouter?: SessionModelRouterBridge;
   readonly #mcp?: SessionMcpBridge;
   readonly #workspace?: SessionWorkspaceBridge;
   readonly #diagnostics?: SessionDiagnosticsBridge;
   readonly #factory?: SessionFactoryBridge;
+  readonly #subagents?: SessionSubagentBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -214,6 +226,7 @@ export class OpenCodeSessionSockets {
     getWebSockets: (tag?: string) => WebSocket[],
     modelRouter?: SessionModelRouterBridge,
     mcp?: SessionMcpBridge,
+    subagents?: SessionSubagentBridge,
     workspace?: SessionWorkspaceBridge,
     diagnostics?: SessionDiagnosticsBridge,
     factory?: SessionFactoryBridge
@@ -222,6 +235,7 @@ export class OpenCodeSessionSockets {
     this.#getWebSockets = getWebSockets;
     this.#modelRouter = modelRouter;
     this.#mcp = mcp;
+    this.#subagents = subagents;
     this.#workspace = workspace;
     this.#diagnostics = diagnostics;
     this.#factory = factory;
@@ -273,19 +287,20 @@ export class OpenCodeSessionSockets {
           new URL(ctx.request.url).searchParams.get(SESSION_QUERY)
         )}`
       });
-      // A close sent from onConnect, before the upgrade completes, does not
-      // reach the client, so the client closes on this error instead. The
-      // socket has no session tag, so it gets no session's events.
       return;
     }
     send(connection, { type: "hello", session });
     send(connection, { type: "sessions", sessions });
     const isWelcomeOnly = new URL(ctx.request.url).searchParams.get("welcome") === "1";
-    if (this.#mcp) {
-      try {
-        send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
-      } catch (error) {
-        console.warn("Initial MCP state load failed on connect", error);
+
+    // Load non-critical metadata asynchronously so the chat snapshot renders quickly.
+    void (async () => {
+      if (this.#mcp) {
+        try {
+          send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
+        } catch (error) {
+          console.warn("Initial MCP state load failed on connect", error);
+        }
       }
     }
     if (this.#factory) {
@@ -301,27 +316,42 @@ export class OpenCodeSessionSockets {
         send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
       } catch (error) {
         console.warn("Initial workspace file list failed on connect", error);
-      }
-    }
-    if (this.#modelRouter) {
-      try {
-        const routerState = await this.#modelRouter.getState();
-        if (!isWelcomeOnly) {
-          await this.#harness.session(session).setModel(routerState.activeModel);
+      if (this.#workspace) {
+        try {
+          const path = "/workspace";
+          send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
+        } catch (error) {
+          console.warn("Initial workspace file list failed on connect", error);
         }
-        send(connection, { type: "model_router", ...routerState });
-      } catch (error) {
-        console.warn("Initial model router sync failed on connect", error);
       }
-    }
-    if (this.#diagnostics) {
-      try {
-        const report = await this.#diagnostics.getReport(false);
-        send(connection, { type: "diagnostics_state", report });
-      } catch (error) {
-        console.warn("Initial diagnostics report failed on connect", error);
+      if (this.#modelRouter) {
+        try {
+          const routerState = await this.#modelRouter.getState();
+          if (!isWelcomeOnly) {
+            await this.#harness.session(session).setModel(routerState.activeModel);
+          }
+          send(connection, { type: "model_router", ...routerState });
+        } catch (error) {
+          console.warn("Initial model router sync failed on connect", error);
+        }
       }
-    }
+      if (this.#diagnostics) {
+        try {
+          const report = await this.#diagnostics.getReport(false);
+          send(connection, { type: "diagnostics_state", report });
+        } catch (error) {
+          console.warn("Initial diagnostics report failed on connect", error);
+        }
+      }
+      if (this.#subagents) {
+        try {
+          send(connection, { type: "subagents_state", tasks: this.#subagents.list() });
+        } catch (error) {
+          console.warn("Initial subagent state failed on connect", error);
+        }
+      }
+    })();
+
     // The welcome connection loads navigation metadata only. Do not restore
     // the root transcript until the user explicitly chooses a chat.
     if (isWelcomeOnly) return;
@@ -380,6 +410,7 @@ export class OpenCodeSessionSockets {
     const handle = this.#harness.session(session);
     switch (message.type) {
       case "submit": {
+        if (this.#compacting.has(session)) throw new Error("انتظر حتى يكتمل تلخيص المحادثة");
         if (typeof message.text !== "string") {
           throw new Error("Message text must be a string");
         }
@@ -438,6 +469,40 @@ export class OpenCodeSessionSockets {
           });
         return receipt;
       }
+      case "compact": {
+        if (this.#compacting.has(session)) throw new Error("التلخيص جارٍ بالفعل");
+        this.#compacting.add(session);
+        const notify = (status: "running" | "completed" | "failed") => { for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, {type:"compact_state",session,status}); };
+        try {
+          if (await handle.busy()) throw new Error("انتظر انتهاء المهمة قبل التلخيص");
+          this.#watch(session); notify("running");
+          await this.#harness.use((opencode) => compactSession(opencode.sessions, handle, session));
+          await this.#broadcastSnapshot(session); notify("completed");
+          return true;
+        } catch { notify("failed"); throw new Error("تعذر تلخيص المحادثة؛ لم يتم حذف الرسائل"); }
+        finally { this.#compacting.delete(session); }
+      }
+      case "permissions_list": {
+        const permissions = await this.#harness.use((opencode) => listPermissions(opencode.permission, session));
+        send(connection, {type:"permissions_state",session,permissions});return null;
+      }
+      case "permission_reply": {
+        await this.#harness.use((opencode) => replyPermission(opencode.permission, session, message.requestId, message.decision));
+        const permissions = await this.#harness.use((opencode) => listPermissions(opencode.permission, session));
+        for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, {type:"permissions_state",session,permissions});
+        return true;
+      }
+      case "questions_list": {
+        const questions = await this.#harness.use((opencode) => listQuestionForms(opencode.sessions.form, session));
+        send(connection, { type: "questions_state", session, questions });
+        return null;
+      }
+      case "question_reply": {
+        await this.#harness.use((opencode) => replyQuestionForm(opencode.sessions.form, session, message.formId, message.answer));
+        const questions = await this.#harness.use((opencode) => listQuestionForms(opencode.sessions.form, session));
+        for (const socket of this.#getWebSockets(sessionTag(session))) send(socket, { type: "questions_state", session, questions });
+        return true;
+      }
       case "abort":
         await handle.abort();
         await this.#settle(session);
@@ -449,6 +514,23 @@ export class OpenCodeSessionSockets {
           send(socket, { type: "sessions", sessions });
         }
         return { session: created.id };
+      }
+      case "delete": {
+        if (typeof message.sessionId !== "string" || !/^ses[A-Za-z0-9_]{1,64}$/.test(message.sessionId)) {
+          throw new Error("Invalid sessionId");
+        }
+        await this.#unwatch(message.sessionId);
+        this.#snapshots.delete(message.sessionId);
+        const handle = this.#harness.session(message.sessionId);
+        if (typeof (handle as { delete?: () => Promise<void> }).delete !== "function") {
+          throw new Error("Session deletion is not supported by the current harness runtime");
+        }
+        await (handle as { delete: () => Promise<void> }).delete();
+        const sessions = await this.#harness.sessions.list();
+        for (const socket of this.#getWebSockets()) {
+          send(socket, { type: "sessions", sessions });
+        }
+        return { deleted: message.sessionId };
       }
       case "mcp_list": {
         if (!this.#mcp) throw new Error("MCP manager is not configured");
@@ -462,6 +544,23 @@ export class OpenCodeSessionSockets {
         const entries = await this.#workspace.list(path);
         send(connection, { type: "workspace_files", path, entries });
         return { path, entries };
+      }
+      case "workspace_upload": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const directory=normalizeWorkspacePath(message.directory);
+        const bytes=decodeAttachment(message.contentBase64);
+        const saved=await this.#workspace.uploadDirect(directory,message.name,bytes);
+        const entries=await this.#workspace.list(directory);
+        send(connection,{type:"workspace_files",path:directory,entries});
+        send(connection,{type:"workspace_transfer_status",message:`تم رفع ${message.name}`});
+        return {path:saved.path,size:saved.size};
+      }
+      case "workspace_download": {
+        if (!this.#workspace) throw new Error("Workspace browser is not configured");
+        const file=await this.#workspace.download(normalizeWorkspacePath(message.path));
+        let binary="";for(let i=0;i<file.bytes.length;i+=0x8000)binary+=String.fromCharCode(...file.bytes.subarray(i,i+0x8000));
+        send(connection,{type:"workspace_downloaded",name:file.name,contentBase64:btoa(binary)});
+        return {name:file.name,size:file.bytes.length};
       }
       case "workspace_read": {
         if (!this.#workspace) throw new Error("Workspace browser is not configured");
@@ -515,6 +614,28 @@ export class OpenCodeSessionSockets {
           }
         }
         return state;
+      }
+      case "subagents_list": {
+        if (!this.#subagents) throw new Error("Subagent manager is not configured");
+        const tasks = this.#subagents.list();
+        send(connection, { type: "subagents_state", tasks });
+        return { tasks };
+      }
+      case "subagent_reply": {
+        if (!this.#subagents) throw new Error("Subagent manager is not configured");
+        const task = await this.#subagents.reply(
+          String(message.taskId ?? ""),
+          String(message.reply ?? ""),
+          message.terminate === true
+        );
+        this.broadcastSubagentTasks(this.#subagents.list());
+        return task;
+      }
+      case "subagent_destroy": {
+        if (!this.#subagents) throw new Error("Subagent manager is not configured");
+        const task = await this.#subagents.destroy(String(message.taskId ?? ""));
+        this.broadcastSubagentTasks(this.#subagents.list());
+        return task;
       }
       case "diagnostics_get": {
         if (!this.#diagnostics) throw new Error("Diagnostics engine is not configured");
@@ -722,6 +843,12 @@ export class OpenCodeSessionSockets {
       }
     } catch (error) {
       console.warn("OpenCode event handling failed", error);
+    }
+  }
+
+  broadcastSubagentTasks(tasks: readonly import("./protocol").SubagentTaskView[]): void {
+    for (const socket of this.#getWebSockets()) {
+      send(socket, { type: "subagents_state", tasks });
     }
   }
 }

@@ -8,7 +8,7 @@ This module is wired into the OpenCode Worker through `src/server.ts` and the
 - The Durable Object runs the Cloudflare sandbox shim at version 1.0.3; keep
   that version aligned with `@cloudflare/sandbox` in `package.json`.
 - The container uses Node 22 and the `basic` instance profile.
-- Container networking is disabled; commands are bounded to 20 seconds and
+- Container networking is enabled in the runtime configuration; actual connectivity depends on the deployment. Commands are bounded to 20 seconds and
   output is capped at 12,000 characters per stream.
 - Workspace sync is limited to 200 UTF-8 text files, 256 KiB per file, and
   4 MiB total. Secret files, credentials, Git metadata, dependency folders,

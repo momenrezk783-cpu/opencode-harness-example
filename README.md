@@ -207,8 +207,7 @@ mutation strictly requires explicit user permission (`confirmed: true`).
 
 The optional Linux container is wired through `MIZAN_DEV_SANDBOX` and
 `mizan-linux-sandbox/`. The image uses Node 22 and the Cloudflare sandbox
-shim version matching the `@cloudflare/sandbox` package. Container networking
-is disabled, commands have a 20-second timeout, and workspace sync excludes
+shim version matching the `@cloudflare/sandbox` package. Container networking is enabled in the runtime configuration; actual connectivity depends on the deployment. Commands have a 20-second timeout, and workspace sync excludes
 common credential files and dependency/cache directories.
 
 The `linux_exec` tool is registered only when the Worker has

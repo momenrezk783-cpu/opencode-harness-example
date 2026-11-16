@@ -9,7 +9,9 @@
     "build": "vite build",
     "deploy": "vite build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types env.d.ts --include-runtime false"
+    "types": "wrangler types env.d.ts --include-runtime false",
+    "test:mcp": "node --experimental-strip-types --test test/mcp-http.test.mjs",
+    "test:features": "node --experimental-strip-types --test test/compact-session.test.mjs test/questions.test.mjs test/permission-requests.test.mjs test/workspace-transfer.test.mjs test/modern-guidance.test.mjs test/installed-skills.test.mjs test/local-terminal-mcp.test.mjs test/sockets-features.test.mjs"
   },
   "dependencies": {
     "@cloudflare/computer": "^0.8.0",
@@ -35,6 +37,7 @@
     "tailwindcss": "^4.3.2",
     "typescript": "^6.0.3",
     "vite": "^8.1.6",
-    "wrangler": "^4.145.0"
+    "wrangler": "^4.145.0",
+    "ws": "^8.21.0"
   }
 }

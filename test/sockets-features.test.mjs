@@ -1,0 +1,21 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';
+const bundle=await build({entryPoints:['src/sockets.ts'],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'agent-stub',setup(b){b.onResolve({filter:/^agents\/harness\/opencode$/},()=>({path:'stub',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const ROOT_SESSION="ses_root";',loader:'js'}))}}]});
+const {OpenCodeSessionSockets}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+test('socket handles questions, approvals, transfers and compaction in the active session',async()=>{
+ const sent=[], replies=[], data=Uint8Array.from([0,255,3]);let question={id:'q1',sessionID:'ses_one',title:'Question',metadata:{kind:'question'},fields:[{key:'q0',type:'string',custom:true}],state:{status:'pending'}};
+ const permission={id:'p1',sessionID:'ses_one',action:'edit',resources:['/workspace/x']};let compact=false;
+ const api={sessions:{form:{list:async()=>question.state.status==='pending'?[question]:[],get:async()=>question,reply:async value=>{replies.push(value);question={...question,state:{status:'answered'}}}},compact:async()=>({id:'compact1'}),wait:async()=>{compact=true}},permission:{list:async()=>[permission],get:async()=>permission,reply:async value=>replies.push(value)}};
+ const handle={busy:async()=>false,history:async()=>compact?[{id:'compact1',type:'compaction',status:'completed',summary:'kept summary'}]:[],events:async()=>({start(){},async stop(){}})};
+ const harness={session:()=>handle,use:async fn=>fn(api),pending:async()=>[],sessions:{list:async()=>[]}};
+ const socket={readyState:1,tags:['opencode-session:ses_one'],send(raw){sent.push(JSON.parse(raw))}};
+ const workspace={list:async()=>[],read:async()=>({content:'',size:0,modifiedAt:0}),upload:async()=>({path:'',size:0}),uploadDirect:async(dir,name,bytes)=>{assert.deepEqual(bytes,data);return {path:dir+'/'+name,size:bytes.length}},download:async()=>({name:'x.bin',bytes:data})};
+ const handlers=new OpenCodeSessionSockets(harness,()=>[socket],undefined,undefined,workspace).options().handlers;
+ const send=async m=>handlers.onMessage(socket,JSON.stringify(m));
+ await send({type:'questions_list'});assert.equal(sent.at(-1).questions[0].id,'q1');
+ await send({type:'question_reply',id:'a',formId:'q1',answer:{q0:'answer'}});assert.equal(replies[0].sessionID,'ses_one');assert.equal(replies[0].answer.q0,'answer');
+ await send({type:'permissions_list'});assert.equal(sent.at(-1).permissions[0].id,'p1');
+ await send({type:'permission_reply',id:'b',requestId:'p1',decision:'once'});assert.equal(replies[1].sessionID,'ses_one');
+ await send({type:'workspace_upload',id:'c',directory:'/workspace',name:'x.bin',contentBase64:'AP8D'});assert.ok(sent.some(x=>x.type==='workspace_transfer_status'));
+ await send({type:'workspace_download',id:'d',path:'/workspace/x.bin'});assert.equal(sent.find(x=>x.type==='workspace_downloaded').contentBase64,'AP8D');
+ await send({type:'compact',id:'e'});assert.ok(sent.some(x=>x.type==='compact_state'&&x.status==='completed'));assert.ok(compact);
+});

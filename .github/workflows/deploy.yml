@@ -43,5 +43,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Agent and MCP tests
+        run: npm run test:features && npm run test:mcp
+
       - name: Build and deploy
         run: npm run deploy

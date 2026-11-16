@@ -180,8 +180,8 @@ export class MizanDevSandbox extends DurableObject<Env> {
       return {
         running: true,
         cwd: "/workspace",
-        defaultTimeoutSeconds: 60,
-        maxTimeoutSeconds: 120,
+        defaultTimeoutSeconds: 120,
+        maxTimeoutSeconds: 600,
         internetEnabled: true,
         versions,
         syncedFiles: synced.files.length,

@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "opencode-harness-example",
+  "account_id": "1070f42f50aba614a00c682d2957befe",
   "main": "src/server.ts",
   "compatibility_date": "2026-11-03",
   "compatibility_flags": ["nodejs_compat"],
@@ -11,16 +12,17 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/agents/*", "/api/*", "/sandbox/*"]
   },
-  "containers": [
-    {
-      "class_name": "MizanDevSandbox",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "workspace": {
-          "dockerfile": "./mizan-linux-sandbox/Dockerfile"
-        }
+"containers": [
+  {
+    "class_name": "MizanDevSandbox",
+    "scheduling_policy": "durable_object",
+    "images": {
+      "base": {
+        "dockerfile": "./mizan-linux-sandbox/Dockerfile"
       }
     }
+  }
+
   ],
   "durable_objects": {
     "bindings": [

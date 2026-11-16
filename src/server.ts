@@ -1,3 +1,6 @@
+import { createInstalledSkillsPlugin } from "./installed-skills";
+import { uploadWorkspaceFile, downloadWorkspaceFile } from "./workspace-transfer";
+import { createModernWebGuidancePlugin } from "./modern-web-guidance";
 import { DurableObject } from "cloudflare:workers";
 import { Workspace, type DurableObjectStorageLike } from "@cloudflare/computer";
 import { WorkerJavaScriptBackend } from "@cloudflare/computer/backends/worker-javascript";
@@ -20,6 +23,7 @@ import type { ModelRouterState } from "./protocol";
 import { OpenCodeSessionSockets } from "./sockets";
 import { JAVASCRIPT_BACKEND, workspacePlugin } from "./workspace";
 import { createMizanMcpPlugin, MizanMcpManager } from "./mcp";
+import { handleMcpHttpRequest } from "./mcp-http";
 import {
   ADAPTIVE_LEARNINGS_STORAGE_KEY,
   createAdaptivePromptPlugin,
@@ -34,6 +38,7 @@ import {
 } from "./diagnostics";
 import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
 import { createFactoryPlugin, MizanFactoryEngine } from "./factory";
+import { createSubagentPlugin, SubagentTaskManager, SUBAGENT_DEFINITIONS } from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -104,6 +109,9 @@ export class OpenCodeAgent extends DurableObject<Env> {
           }),
           createSubagentPlugin(this.workspace, this.diagnostics),
           createFactoryPlugin(this.factory),
+          createSubagentPlugin(this.subagents),
+          createModernWebGuidancePlugin(),
+          createInstalledSkillsPlugin(),
           createOperationalToolsPlugin(this.workspace, this.env, this.ctx.id.toString()),
           ...(this.env.MIZAN_DEV_SANDBOX
             ? [
@@ -126,6 +134,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
   });
 
   // App glue, not the harness: how this app puts sessions on a socket.
+  readonly subagents = new SubagentTaskManager(this.workspace, this.diagnostics, this.harness);
+
   readonly sockets = new OpenCodeSessionSockets(
     this.harness,
     (tag) => this.ctx.getWebSockets(tag),
@@ -134,6 +144,12 @@ export class OpenCodeAgent extends DurableObject<Env> {
       updateState: (patch) => this.#updateModelRouterState(patch)
     },
     this.mcp,
+    {
+      list: () => this.subagents.list(),
+      reply: (taskId, reply, terminate) => this.subagents.reply(taskId, reply, terminate),
+      destroy: (taskId) => this.subagents.destroy(taskId),
+      setOnChange: (cb) => this.subagents.setOnChange(cb)
+    },
     {
       list: async (path) => {
         const entries = await this.workspace.fs.readdir(path);
@@ -155,6 +171,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
         }
         return { content, size: metadata.size, modifiedAt: metadata.mtime };
       },
+      uploadDirect: async (directory, name, bytes) => uploadWorkspaceFile(this.workspace.fs, Boolean(this.env.CODING_AGENT_AUTH_TOKEN?.trim()), directory, name, bytes),
+      download: async (path) => downloadWorkspaceFile(this.workspace.fs, Boolean(this.env.CODING_AGENT_AUTH_TOKEN?.trim()), path),
       upload: async (name, bytes) => {
         const safeName = name
           .normalize("NFKC")
@@ -273,9 +291,87 @@ export class OpenCodeAgent extends DurableObject<Env> {
     };
   }
 
+  /** MCP bridge RPCs: these operate on the same Workspace and OpenCodeHarness as the hosted agent. */
+  async mcpListSessions(): Promise<unknown> {
+    return await this.harness.sessions.list();
+  }
+
+  async mcpCreateSession(): Promise<{ id: string }> {
+    const created = await this.harness.sessions.create();
+    return { id: created.id };
+  }
+
+  async mcpAgentPrompt(input: { text: string; sessionId?: string }): Promise<unknown> {
+    const text = input.text.trim();
+    if (!text || text.length > 16000) throw new Error("Prompt must contain 1–16,000 characters.");
+    const sessionId = input.sessionId?.trim() || (await this.harness.sessions.create()).id;
+    const result = await this.harness.session(sessionId).prompt(text);
+    const messages = Array.isArray(result.messages) ? result.messages : [];
+    const lastAssistant = [...messages].reverse().find((item) => {
+      if (typeof item !== "object" || item === null) return false;
+      const value = item as Record<string, unknown>;
+      const info = typeof value.info === "object" && value.info !== null ? value.info as Record<string, unknown> : {};
+      return info.role === "assistant" || value.role === "assistant";
+    });
+    const assistant = typeof lastAssistant === "object" && lastAssistant !== null
+      ? lastAssistant as Record<string, unknown>
+      : undefined;
+    const parts = Array.isArray(assistant?.parts) ? assistant.parts : Array.isArray(assistant?.content) ? assistant.content : [];
+    const responseText = parts.flatMap((part) => {
+      if (typeof part !== "object" || part === null) return [];
+      const value = part as Record<string, unknown>;
+      return value.type === "text" && typeof value.text === "string" ? [value.text] : [];
+    }).join("\n");
+    return { sessionId, response: responseText || "The agent completed the operation; inspect the returned transcript for details.", transcript: messages.slice(-12) };
+  }
+
+  async mcpAbortSession(sessionId: string): Promise<{ aborted: boolean }> {
+    return { aborted: await this.harness.session(sessionId).abort() };
+  }
+
+  async mcpWorkspaceList(path = "/workspace"): Promise<unknown> {
+    const safePath = normalizeMcpWorkspacePath(path);
+    const entries = await this.workspace.fs.readdir(safePath);
+    return entries.map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory }));
+  }
+
+  async mcpWorkspaceRead(path: string): Promise<{ path: string; content: string; size: number; modifiedAt: number }> {
+    const safePath = normalizeMcpWorkspacePath(path);
+    const metadata = await this.workspace.fs.stat(safePath);
+    if (!metadata.isFile) throw new Error("Only files can be read.");
+    if (metadata.size > 256 * 1024) throw new Error("File exceeds the 256 KiB MCP read limit.");
+    const content = await this.workspace.fs.readFile(safePath, "utf8");
+    if (content.includes("\0")) throw new Error("Binary files cannot be read as text.");
+    return { path: safePath, content, size: metadata.size, modifiedAt: metadata.mtime };
+  }
+
+  async mcpWorkspaceWrite(path: string, content: string, confirmed: boolean): Promise<{ path: string; bytesWritten: number }> {
+    if (confirmed !== true) throw new Error("Safe Frame approval required: pass confirmed=true only after explicit user approval.");
+    if (typeof content !== "string" || content.length > 1024 * 1024) throw new Error("Content must be text and no larger than 1 MiB.");
+    const safePath = normalizeMcpWorkspacePath(path);
+    const parent = safePath.slice(0, safePath.lastIndexOf("/")) || "/workspace";
+    await this.workspace.fs.mkdir(parent, { recursive: true });
+    await this.workspace.fs.writeFile(safePath, content);
+    return { path: safePath, bytesWritten: new TextEncoder().encode(content).byteLength };
+  }
+
+  async mcpDiagnostics(probeVoice = false): Promise<unknown> {
+    const learnings = (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? [];
+    return await this.diagnostics.generateReport({ adaptiveState: this.adaptiveState, learnings, probeVoice });
+  }
+
+  async mcpRemoteServersList(): Promise<unknown> {
+    return await this.mcp.list();
+  }
+
+  async mcpRemoteServerProbe(name?: string): Promise<unknown> {
+    return await this.mcp.probe(name);
+  }
+
   /** Host startup, after the harness has opened OpenCode. */
   async onStart(): Promise<void> {
     await this.workspace.fs.mkdir("/workspace", { recursive: true });
+    this.subagents.setOnChange((tasks) => this.sockets.broadcastSubagentTasks(tasks));
     await this.#getModelRouterState();
     this.factory.onStateChange((snapshot) => {
       this.sockets.broadcastFactoryState(snapshot);
@@ -283,6 +379,18 @@ export class OpenCodeAgent extends DurableObject<Env> {
     await this.factory.getSnapshot();
     await this.sockets.reattach();
   }
+}
+
+function normalizeMcpWorkspacePath(rawPath: string): string {
+  const value = rawPath.trim().replace(/\\/g, "/");
+  if (!value || value.includes("\0") || value.split("/").some((part) => part === "..")) {
+    throw new Error("Invalid workspace path.");
+  }
+  const normalized = value.startsWith("/workspace") ? value : `/workspace/${value.replace(/^\/+/, "")}`;
+  if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) {
+    throw new Error("MCP file access is restricted to /workspace.");
+  }
+  return normalized.replace(/\/{2,}/g, "/");
 }
 
 const AUTH_COOKIE_NAME = "mizan_coding_auth";
@@ -314,6 +422,30 @@ export default {
     try {
       const url = new URL(request.url);
       const requiredToken = env.CODING_AGENT_AUTH_TOKEN?.trim();
+
+      if (url.pathname === "/api/mcp") {
+        return await handleMcpHttpRequest(request, env.MIZAN_MCP_AUTH_TOKEN, async (tool, args) => {
+          const agentId = typeof args.agentId === "string" && args.agentId.trim() ? args.agentId.trim() : "mizan-mcp";
+          if (!/^[A-Za-z0-9._:-]{1,128}$/.test(agentId)) throw new Error("Invalid agentId.");
+          const stub = env.OpenCodeAgent.get(env.OpenCodeAgent.idFromName(agentId));
+          switch (tool) {
+            case "mizan_sessions_list": return await stub.mcpListSessions();
+            case "mizan_session_create": return await stub.mcpCreateSession();
+            case "mizan_agent_prompt": return await stub.mcpAgentPrompt({
+              text: String(args.text ?? ""),
+              ...(typeof args.sessionId === "string" ? { sessionId: args.sessionId } : {})
+            });
+            case "mizan_session_abort": return await stub.mcpAbortSession(String(args.sessionId ?? ""));
+            case "mizan_workspace_list": return await stub.mcpWorkspaceList(typeof args.path === "string" ? args.path : "/workspace");
+            case "mizan_workspace_read": return await stub.mcpWorkspaceRead(String(args.path ?? ""));
+            case "mizan_workspace_write": return await stub.mcpWorkspaceWrite(String(args.path ?? ""), String(args.content ?? ""), args.confirmed === true);
+            case "mizan_diagnostics": return await stub.mcpDiagnostics(args.probeVoice === true);
+            case "mizan_remote_mcp_list": return await stub.mcpRemoteServersList();
+            case "mizan_remote_mcp_probe": return await stub.mcpRemoteServerProbe(typeof args.name === "string" ? args.name : undefined);
+            default: throw new Error(`Unsupported Mizan MCP tool: ${tool}`);
+          }
+        });
+      }
 
       if (url.pathname === "/api/auth" && request.method === "GET") {
         if (!requiredToken) {

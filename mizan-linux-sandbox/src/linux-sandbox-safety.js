@@ -1,15 +1,12 @@
-export const MAX_LINUX_COMMAND_CHARS = 8_000;
-export const MAX_SYNC_FILES = 200;
-export const MAX_SYNC_FILE_BYTES = 256 * 1024;
-export const MAX_SYNC_TOTAL_BYTES = 4 * 1024 * 1024;
-export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 60;
+export const MAX_LINUX_COMMAND_CHARS = 100_000;
+export const MAX_SYNC_FILES = 2000;
+export const MAX_SYNC_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_SYNC_TOTAL_BYTES = 50 * 1024 * 1024;
+export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 120;
 export const MIN_COMMAND_TIMEOUT_SECONDS = 5;
-export const MAX_COMMAND_TIMEOUT_SECONDS = 120;
+export const MAX_COMMAND_TIMEOUT_SECONDS = 600;
 
-const EXCLUDED_SEGMENTS = new Set([
-  ".git", ".wrangler", "node_modules", ".cache", ".next",
-  "coverage", "dist", "build", ".turbo"
-]);
+const EXCLUDED_SEGMENTS = new Set([".wrangler", ".cache", ".turbo"]);
 const SECRET_FILE = /^(?:\.env(?:\..*)?|\.dev\.vars|\.npmrc|\.netrc|credentials(?:\..*)?|id_(?:rsa|ed25519)|.*\.(?:pem|key|p12|pfx))$/i;
 const SECRET_DIRECTORY = new Set([".ssh", ".aws", ".azure", ".gnupg"]);
 

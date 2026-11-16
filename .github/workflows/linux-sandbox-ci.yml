@@ -41,6 +41,12 @@ jobs:
       - name: Linux sandbox safety tests
         run: node --test mizan-linux-sandbox/test/linux-sandbox-safety.test.js
 
+      - name: Mizan MCP bridge tests
+        run: npm run test:mcp
+
+      - name: Agent feature tests
+        run: npm run test:features
+
       - name: Generate Wrangler types
         run: npm run types
 

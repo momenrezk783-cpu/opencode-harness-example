@@ -339,6 +339,27 @@ test("MizanMcpManager validates SSRF rules, binds {env:...} headers, and probes 
   const engine = new MizanDiagnosticsEngine({ AI: {}, LOADER: {} });
   const manager = new MizanMcpManager(storage, engine);
 
+  // A brand-new workspace starts with no third-party MCP server seeded.
+  const freshStore = new Map();
+  const freshManager = new MizanMcpManager({
+    async get(k) { return freshStore.get(k); },
+    async put(k, v) { freshStore.set(k, v); }
+  });
+  const freshEntries = new Map();
+  await freshManager.initialize({
+    async list() { return { data: [] }; },
+    async transform(cb) {
+      cb({
+        list: () => [...freshEntries.entries()],
+        set: (name, cfg) => freshEntries.set(name, cfg),
+        remove: (name) => freshEntries.delete(name)
+      });
+    },
+    async reload() {}
+  });
+  assert.deepEqual((await freshManager.list()).servers, []);
+  assert.equal(freshEntries.size, 0);
+
   // Must NOT throw "#requireApi: MCP manager is not ready" when called before initialize(api) (e.g. on #onConnect while OpenCode is hibernated)
   const initialList = await manager.list();
   assert.deepEqual(initialList.servers, []);
