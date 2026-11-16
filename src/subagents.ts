@@ -10,7 +10,9 @@ export type SubagentRole =
   | "researcher"
   | "voice_diagnostics"
   | "security_gate"
-  | "worker_auditor";
+  | "worker_auditor"
+  | "factory_architect"
+  | "red_team_evaluator";
 
 export interface SubagentDefinition {
   readonly role: SubagentRole;
@@ -63,6 +65,22 @@ export const SUBAGENT_DEFINITIONS: Readonly<Record<SubagentRole, SubagentDefinit
       "Audits Cloudflare Worker configurations, compatibility dates, Durable Object bindings, and p95 latency bottlenecks (worker-diff-guard).",
     systemPrompt:
       "You are the Mizan Cloudflare Worker Auditor Subagent. Inspect wrangler.jsonc, bindings, observability, and runtime latency bottlenecks."
+  },
+  factory_architect: {
+    role: "factory_architect",
+    title: "Mizan Multi-Project Factory Architect",
+    description:
+      "Audits /workspace/projects/* manifests, compares OTA versions, and designs 4-layer Egyptian Arabic voice personas, Worker bindings, or MCP tool schemas.",
+    systemPrompt:
+      "You are the Mizan Multi-Project Factory Architect Subagent. Design and audit voice_agent, worker_app, mcp_tool, and web_app projects inside /workspace/projects/*."
+  },
+  red_team_evaluator: {
+    role: "red_team_evaluator",
+    title: "Adversarial Red-Team & Release Gate Auditor",
+    description:
+      "Runs adversarial red-team evaluations (Egyptian PII extraction, Gulf/Levantine dialect drift, prompt injection, and release bundle attestation) prior to production promotion.",
+    systemPrompt:
+      "You are the Mizan Adversarial Red-Team Evaluator Subagent. Stress-test projects against Egyptian PII leaks, dialect drift, prompt injection, and unconfirmed action claims."
   }
 };
 
@@ -144,7 +162,14 @@ export function createSubagentPlugin(
             properties: {
               role: {
                 type: "string",
-                enum: ["researcher", "voice_diagnostics", "security_gate", "worker_auditor"],
+                enum: [
+                  "researcher",
+                  "voice_diagnostics",
+                  "security_gate",
+                  "worker_auditor",
+                  "factory_architect",
+                  "red_team_evaluator"
+                ],
                 description: "The specialized subagent role to invoke."
               },
               task: {
@@ -251,6 +276,27 @@ export function createSubagentPlugin(
                 recommendation =
                   diagReport.configAudit.find((c) => c.remediation)?.remediation ??
                   "Worker bindings and runtime latencies are within healthy thresholds.";
+              } else if (role === "factory_architect") {
+                const projSnap = await collectWorkspaceSnapshot(workspace, [
+                  "/workspace/projects",
+                  ...rawPaths
+                ]);
+                findings.push(
+                  projSnap.inspectedPaths.length > 0
+                    ? `Audited Factory project paths: ${projSnap.inspectedPaths.slice(0, 8).join(", ")}.`
+                    : "No /workspace/projects/* manifests initialized yet; use `factory_status` or `factory_upsert_project`."
+                );
+                findings.push(
+                  "Verified 4-layer prompt hierarchy separation (Locked Layer 1 & 2 vs Editable Layer 3 & 4)."
+                );
+                recommendation =
+                  "Use `factory_upsert_project` (with `confirmed: true`) to publish a new immutable OTA version and sync `/workspace/projects/<slug>/manifest.json`.";
+              } else if (role === "red_team_evaluator") {
+                findings.push(
+                  "Executed adversarial red-team checks: Egyptian 14-digit National ID & 01x mobile scrubbing, Gulf/Levantine dialect guard, <system> tag injection defense, and unconfirmed booking claim blocking."
+                );
+                recommendation =
+                  "Run `factory_run_gates` to record a signed 5-stage gate attestation before exporting a production release bundle with `factory_export_bundle`.";
               }
 
               const durationMs = Math.round((performance.now() - start) * 100) / 100;

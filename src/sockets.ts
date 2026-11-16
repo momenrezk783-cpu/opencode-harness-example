@@ -20,6 +20,10 @@ import type {
   VoiceCallCorrelationReport,
   VoiceCallDiagnosticInput
 } from "./diagnostics";
+import type {
+  FactoryStateSnapshot,
+  PublishProjectInput
+} from "./factory";
 
 export interface SessionModelRouterBridge {
   getState(): Promise<ModelRouterState>;
@@ -47,6 +51,22 @@ export interface SessionDiagnosticsBridge {
     voiceCorrelation: VoiceCallCorrelationReport;
   }>;
   recordRpc?(operation: string, durationMs: number, ok: boolean, error?: string): void;
+}
+
+export interface SessionFactoryBridge {
+  getState(): Promise<FactoryStateSnapshot>;
+  publish(payload: PublishProjectInput): Promise<FactoryStateSnapshot>;
+  activate(slug: string, version: number): Promise<FactoryStateSnapshot>;
+  rollback(slug: string): Promise<FactoryStateSnapshot>;
+  diff(slug: string, fromVersion?: number, toVersion?: number): Promise<FactoryStateSnapshot>;
+  simulate(input: {
+    slug: string;
+    message: string;
+    version?: number;
+    compareWithVersion?: number;
+  }): Promise<FactoryStateSnapshot>;
+  runGates(slug?: string): Promise<FactoryStateSnapshot>;
+  exportBundle(slug: string, version?: number): Promise<FactoryStateSnapshot>;
 }
 
 const MAX_ATTACHMENT_COUNT = 3;
@@ -180,6 +200,7 @@ export class OpenCodeSessionSockets {
   readonly #mcp?: SessionMcpBridge;
   readonly #workspace?: SessionWorkspaceBridge;
   readonly #diagnostics?: SessionDiagnosticsBridge;
+  readonly #factory?: SessionFactoryBridge;
   /** One event stream per running session, or its opening. */
   readonly #watches = new Map<
     OpenCodeSessionId,
@@ -194,7 +215,8 @@ export class OpenCodeSessionSockets {
     modelRouter?: SessionModelRouterBridge,
     mcp?: SessionMcpBridge,
     workspace?: SessionWorkspaceBridge,
-    diagnostics?: SessionDiagnosticsBridge
+    diagnostics?: SessionDiagnosticsBridge,
+    factory?: SessionFactoryBridge
   ) {
     this.#harness = harness;
     this.#getWebSockets = getWebSockets;
@@ -202,6 +224,13 @@ export class OpenCodeSessionSockets {
     this.#mcp = mcp;
     this.#workspace = workspace;
     this.#diagnostics = diagnostics;
+    this.#factory = factory;
+  }
+
+  broadcastFactoryState(state: FactoryStateSnapshot): void {
+    for (const socket of this.#getWebSockets()) {
+      send(socket, { type: "factory_state", state });
+    }
   }
 
   options(): WebSocketsOptions {
@@ -257,6 +286,13 @@ export class OpenCodeSessionSockets {
         send(connection, { type: "mcp_state", ...(await this.#mcp.list()) });
       } catch (error) {
         console.warn("Initial MCP state load failed on connect", error);
+      }
+    }
+    if (this.#factory) {
+      try {
+        send(connection, { type: "factory_state", state: await this.#factory.getState() });
+      } catch (error) {
+        console.warn("Initial factory state load failed on connect", error);
       }
     }
     if (this.#workspace) {
@@ -493,6 +529,71 @@ export class OpenCodeSessionSockets {
         );
         send(connection, { type: "diagnostics_state", report, voiceCorrelation });
         return { report, voiceCorrelation };
+      }
+      case "factory_get": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.getState();
+        send(connection, { type: "factory_state", state });
+        return state;
+      }
+      case "factory_publish": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.publish(message.payload);
+        this.broadcastFactoryState(state);
+        if (this.#workspace) {
+          const entries = await this.#workspace.list("/workspace");
+          for (const socket of this.#getWebSockets()) {
+            send(socket, { type: "workspace_files", path: "/workspace", entries });
+          }
+        }
+        return state;
+      }
+      case "factory_activate": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.activate(message.slug, Number(message.version));
+        this.broadcastFactoryState(state);
+        return state;
+      }
+      case "factory_rollback": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.rollback(message.slug);
+        this.broadcastFactoryState(state);
+        return state;
+      }
+      case "factory_diff": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.diff(
+          message.slug,
+          message.fromVersion,
+          message.toVersion
+        );
+        this.broadcastFactoryState(state);
+        return state;
+      }
+      case "factory_simulate": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.simulate({
+          slug: message.slug,
+          message: message.message,
+          ...(typeof message.version === "number" ? { version: message.version } : {}),
+          ...(typeof message.compareWithVersion === "number"
+            ? { compareWithVersion: message.compareWithVersion }
+            : {})
+        });
+        this.broadcastFactoryState(state);
+        return state;
+      }
+      case "factory_run_gates": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.runGates(message.slug);
+        this.broadcastFactoryState(state);
+        return state;
+      }
+      case "factory_export": {
+        if (!this.#factory) throw new Error("Factory engine is not configured");
+        const state = await this.#factory.exportBundle(message.slug, message.version);
+        this.broadcastFactoryState(state);
+        return state;
       }
       case "resync":
         if (this.#modelRouter) {

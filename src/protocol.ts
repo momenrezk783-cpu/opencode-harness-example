@@ -16,6 +16,12 @@ import type {
   VoiceCallCorrelationReport,
   VoiceCallDiagnosticInput
 } from "./diagnostics";
+import type {
+  FactoryStateSnapshot,
+  ProjectKind,
+  PublishProjectInput,
+  VoiceIndustry
+} from "./factory";
 
 /**
  * This app's WebSocket protocol, served by `sockets.ts`. The harness knows
@@ -65,6 +71,49 @@ export type ClientMessage =
       readonly id?: string;
       readonly payload: VoiceCallDiagnosticInput;
     }
+  | { readonly type: "factory_get"; readonly id?: string }
+  | {
+      readonly type: "factory_publish";
+      readonly id?: string;
+      readonly payload: PublishProjectInput;
+    }
+  | {
+      readonly type: "factory_activate";
+      readonly id?: string;
+      readonly slug: string;
+      readonly version: number;
+    }
+  | {
+      readonly type: "factory_rollback";
+      readonly id?: string;
+      readonly slug: string;
+    }
+  | {
+      readonly type: "factory_diff";
+      readonly id?: string;
+      readonly slug: string;
+      readonly fromVersion?: number;
+      readonly toVersion?: number;
+    }
+  | {
+      readonly type: "factory_simulate";
+      readonly id?: string;
+      readonly slug: string;
+      readonly message: string;
+      readonly version?: number;
+      readonly compareWithVersion?: number;
+    }
+  | {
+      readonly type: "factory_run_gates";
+      readonly id?: string;
+      readonly slug?: string;
+    }
+  | {
+      readonly type: "factory_export";
+      readonly id?: string;
+      readonly slug: string;
+      readonly version?: number;
+    }
   | {
       readonly type: "set_model_policy";
       readonly id?: string;
@@ -72,6 +121,8 @@ export type ClientMessage =
       readonly selected?: ModelSelection;
       readonly paidModelsApproved?: boolean;
     };
+
+export type { FactoryStateSnapshot, ProjectKind, PublishProjectInput, VoiceIndustry };
 
 /** One session's state: what a client renders. */
 export type SessionSnapshot = {
@@ -101,6 +152,10 @@ export type ServerMessage =
       readonly type: "diagnostics_state";
       readonly report: DiagnosticsReport;
       readonly voiceCorrelation?: VoiceCallCorrelationReport;
+    }
+  | {
+      readonly type: "factory_state";
+      readonly state: FactoryStateSnapshot;
     }
   | {
       readonly type: "workspace_files";

@@ -191,6 +191,8 @@ test("probeVoiceAgent connects via MIZAN_VOICE_AGENT Service Binding and correla
 
 test("createSubagentPlugin executes researcher, security_gate, voice_diagnostics, and worker_auditor roles", async () => {
   assert.deepEqual(Object.keys(SUBAGENT_DEFINITIONS).sort(), [
+    "factory_architect",
+    "red_team_evaluator",
     "researcher",
     "security_gate",
     "voice_diagnostics",
