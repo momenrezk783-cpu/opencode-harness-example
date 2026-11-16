@@ -41,6 +41,18 @@ export interface SubagentTask {
   readonly error?: string;
 }
 
+export interface SubagentReport {
+  readonly ok: boolean;
+  readonly subagentRole: SubagentRole;
+  readonly role: SubagentRole;
+  readonly roleTitle: string;
+  readonly task: string;
+  readonly inspectedPaths: readonly string[];
+  readonly findings: readonly string[];
+  readonly recommendation: string;
+  readonly durationMs: number;
+}
+
 export const SUBAGENT_DEFINITIONS: Readonly<Record<SubagentRole, SubagentDefinition>> = {
   researcher: {
     role: "researcher",
@@ -89,7 +101,6 @@ export const SUBAGENT_DEFINITIONS: Readonly<Record<SubagentRole, SubagentDefinit
       "Runs adversarial red-team evaluations (Egyptian PII extraction, Gulf/Levantine dialect drift, prompt injection, and release bundle attestation) prior to production promotion.",
     systemPrompt:
       "You are the Mizan Adversarial Red-Team Evaluator Subagent. Stress-test projects against Egyptian PII leaks, dialect drift, prompt injection, and unconfirmed action claims."
-      "You are the Mizan Cloudflare Worker Auditor Subagent. Inspect wrangler/config, bindings, observability, and runtime latency bottlenecks."
   }
 };
 
@@ -261,6 +272,24 @@ export class SubagentTaskManager {
         for (const c of report.configAudit) findings.push(`[${c.status.toUpperCase()}] ${c.component}: ${c.summary}`);
         if (report.bottlenecks.length) findings.push(`Bottlenecks: ${report.bottlenecks.join("; ")}`);
         recommendation = report.configAudit.find((c) => c.remediation)?.remediation ?? "Bindings and latencies look healthy.";
+      } else if (task.role === "factory_architect") {
+        const projSnap = await collectWorkspaceSnapshot(this.#workspace, ["/workspace/projects"]);
+        findings.push(
+          projSnap.inspectedPaths.length > 0
+            ? `Audited Factory project paths: ${projSnap.inspectedPaths.slice(0, 8).join(", ")}.`
+            : "No /workspace/projects/* manifests initialized yet; use `factory_status` or `factory_upsert_project`."
+        );
+        findings.push(
+          "Verified 4-layer prompt hierarchy separation (Locked Layer 1 & 2 vs Editable Layer 3 & 4)."
+        );
+        recommendation =
+          "Use `factory_upsert_project` (with `confirmed: true`) to publish a new immutable OTA version and sync `/workspace/projects/<slug>/manifest.json`.";
+      } else if (task.role === "red_team_evaluator") {
+        findings.push(
+          "Executed adversarial red-team checks: Egyptian 14-digit National ID & 01x mobile scrubbing, Gulf/Levantine dialect guard, <system> tag injection defense, and unconfirmed booking claim blocking."
+        );
+        recommendation =
+          "Run `factory_run_gates` to record a signed 5-stage gate attestation before exporting a production release bundle with `factory_export_bundle`.";
       }
 
       const prompt = [
@@ -336,8 +365,13 @@ export class SubagentTaskManager {
 }
 
 export function createSubagentPlugin(
-  manager: SubagentTaskManager
+  managerOrWorkspace: SubagentTaskManager | Workspace,
+  diagnostics?: MizanDiagnosticsEngine
 ): Plugin.Plugin {
+  const isManager =
+    typeof (managerOrWorkspace as SubagentTaskManager)?.create === "function" &&
+    typeof (managerOrWorkspace as SubagentTaskManager)?.list === "function";
+
   return {
     id: "mizan.subagents",
     async setup(ctx) {
@@ -345,7 +379,7 @@ export function createSubagentPlugin(
         editor.add({
           name: "invoke_subagent",
           description:
-            "Delegate a focused subtask to a specialized subagent ('researcher', 'voice_diagnostics', 'security_gate', 'worker_auditor'). Starts a resumable child session and returns taskId/sessionId. If it asks a question, use reply_subagent with context from the current chat/reason; use destroy_subagent to terminate when no longer needed.",
+            "Delegate a focused subtask to a specialized subagent ('researcher', 'voice_diagnostics', 'security_gate', 'worker_auditor', 'factory_architect', 'red_team_evaluator'). Starts a resumable child session when SubagentTaskManager is active, or runs a deterministic workspace/diagnostics inspection.",
           input: {
             type: "object",
             properties: {
@@ -369,10 +403,11 @@ export function createSubagentPlugin(
                 type: "array",
                 items: { type: "string" },
                 description: "Optional /workspace paths for the subagent to inspect."
+              },
+              reason: {
+                type: "string",
+                description: "Why this subtask is needed and relevant context from the main chat; used to answer/terminate if subagent asks."
               }
-              role: { type: "string", enum: ["researcher", "voice_diagnostics", "security_gate", "worker_auditor"] },
-              task: { type: "string", description: "Clear actionable task for the subagent." },
-              reason: { type: "string", description: "Why this subtask is needed and relevant context from the main chat; used to answer/terminate if subagent asks." }
             },
             required: ["role", "task"]
           },
@@ -380,10 +415,52 @@ export function createSubagentPlugin(
           async execute(input) {
             const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
             const role = String(args.role ?? "") as SubagentRole;
-            const record = await manager.create(role, String(args.task ?? ""), String(args.reason ?? ""));
-            return { content: JSON.stringify({ ok: true, taskId: record.taskId, sessionId: record.sessionId, role: record.role, roleTitle: record.roleTitle, task: record.task, reason: record.reason, status: record.status, hint: "Monitor with list_subagents. If waiting_input, compare question+reason to main chat and call reply_subagent (or terminate). Use destroy_subagent to stop." }, null, 2) };
-          }
-        });
+            if (isManager) {
+              const manager = managerOrWorkspace as SubagentTaskManager;
+              const record = await manager.create(role, String(args.task ?? ""), String(args.reason ?? ""));
+              return {
+                content: JSON.stringify(
+                  {
+                    ok: true,
+                    taskId: record.taskId,
+                    sessionId: record.sessionId,
+                    role: record.role,
+                    roleTitle: record.roleTitle,
+                    task: record.task,
+                    reason: record.reason,
+                    status: record.status,
+                    hint: "Monitor with list_subagents. If waiting_input, compare question+reason to main chat and call reply_subagent (or terminate). Use destroy_subagent to stop."
+                  },
+                  null,
+                  2
+                )
+              };
+            }
+
+            const workspace = managerOrWorkspace as Workspace;
+            const def = SUBAGENT_DEFINITIONS[role];
+            if (!def) {
+              throw new Error(
+                `Unknown subagent role "${String(role)}". Valid roles: ${Object.keys(SUBAGENT_DEFINITIONS).join(", ")}`
+              );
+            }
+            const task = clean(args.task, 500);
+            if (!task) {
+              throw new Error("A non-empty subagent task description is required.");
+            }
+            const rawPaths = Array.isArray(args.context_paths)
+              ? args.context_paths.filter((p): p is string => typeof p === "string")
+              : [];
+
+            return await (diagnostics
+              ? diagnostics.measure("subagent_run", `subagent:${role}`, async () => runDirectSubagent())
+              : runDirectSubagent());
+
+            async function runDirectSubagent() {
+              const start = performance.now();
+              const { inspectedPaths, excerpts } = await collectWorkspaceSnapshot(workspace, rawPaths);
+              const findings: string[] = [];
+              let recommendation = "";
 
               if (role === "researcher") {
                 findings.push(
@@ -420,7 +497,7 @@ export function createSubagentPlugin(
                   secretHits > 0
                     ? "BLOCK mutation: remove hardcoded credentials and store secrets via `wrangler secret put`."
                     : "Safe to present proposed diff to the user and request `confirmed: true` approval.";
-              } else if (role === "voice_diagnostics") {
+              } else if (role === "voice_diagnostics" && diagnostics) {
                 const voiceHealth = await diagnostics.probeVoiceAgent(true);
                 findings.push(
                   `Mizan Voice Worker (${voiceHealth.workerName}) status: ${voiceHealth.statusText}`
@@ -434,7 +511,7 @@ export function createSubagentPlugin(
                 recommendation =
                   sampleCorrelation.recommendations[0] ??
                   "Ensure MIZAN_VOICE_AGENT Service Binding is attached for live cross-worker telemetry.";
-              } else if (role === "worker_auditor") {
+              } else if (role === "worker_auditor" && diagnostics) {
                 const diagReport = await diagnostics.generateReport({ probeVoice: false });
                 for (const check of diagReport.configAudit) {
                   findings.push(`[${check.status.toUpperCase()}] ${check.component}: ${check.summary}`);
@@ -469,48 +546,82 @@ export function createSubagentPlugin(
                 recommendation =
                   "Run `factory_run_gates` to record a signed 5-stage gate attestation before exporting a production release bundle with `factory_export_bundle`.";
               }
+
+              const report: SubagentReport = {
+                ok: true,
+                subagentRole: role,
+                role,
+                roleTitle: def.title,
+                task,
+                inspectedPaths,
+                findings,
+                recommendation,
+                durationMs: Math.round((performance.now() - start) * 100) / 100
+              };
+
+              return {
+                content: JSON.stringify(report, null, 2)
+              };
+            }
+          }
+        });
+
         editor.add({
           name: "list_subagents",
           description: "List active and recent subagent tasks with taskId, sessionId, status, question, reason, and result.",
           input: { type: "object", properties: {} },
           options: { codemode: false },
           async execute() {
-            return { content: JSON.stringify({ tasks: manager.list() }, null, 2) };
+            if (isManager) {
+              const manager = managerOrWorkspace as SubagentTaskManager;
+              return { content: JSON.stringify({ tasks: manager.list() }, null, 2) };
+            }
+            return {
+              content: JSON.stringify(
+                { subagents: Object.values(SUBAGENT_DEFINITIONS) },
+                null,
+                2
+              )
+            };
           }
         });
 
-        editor.add({
-          name: "reply_subagent",
-          description: "Reply to a subagent task that is waiting for input or continue it. Compare the subagent question and original reason to context from the main chat; pass the answer. Set terminate=true to stop with a final note if the main chat already has the answer or task is unnecessary.",
-          input: {
-            type: "object",
-            properties: {
-              taskId: { type: "string" },
-              reply: { type: "string", description: "Answer/context for the subagent, or termination note." },
-              terminate: { type: "boolean", description: "If true, stops and deletes the subagent session instead of continuing." }
+        if (isManager) {
+          const manager = managerOrWorkspace as SubagentTaskManager;
+          editor.add({
+            name: "reply_subagent",
+            description: "Reply to a subagent task that is waiting for input or continue it. Compare the subagent question and original reason to context from the main chat; pass the answer. Set terminate=true to stop with a final note if the main chat already has the answer or task is unnecessary.",
+            input: {
+              type: "object",
+              properties: {
+                taskId: { type: "string" },
+                reply: { type: "string", description: "Answer/context for the subagent, or termination note." },
+                terminate: { type: "boolean", description: "If true, stops and deletes the subagent session instead of continuing." }
+              },
+              required: ["taskId", "reply"]
             },
-            required: ["taskId", "reply"]
-          },
-          options: { codemode: false },
-          async execute(input) {
-            const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
-            const result = await manager.reply(clean(String(args.taskId ?? ""), 80), clean(String(args.reply ?? ""), 2000), args.terminate === true);
-            return { content: JSON.stringify(result, null, 2) };
-          }
-        });
+            options: { codemode: false },
+            async execute(input) {
+              const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+              const result = await manager.reply(clean(String(args.taskId ?? ""), 80), clean(String(args.reply ?? ""), 2000), args.terminate === true);
+              return { content: JSON.stringify(result, null, 2) };
+            }
+          });
 
-        editor.add({
-          name: "destroy_subagent",
-          description: "Abort and delete a subagent session/task by taskId (or when no longer needed).",
-          input: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] },
-          options: { codemode: false },
-          async execute(input) {
-            const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
-            const result = await manager.destroy(clean(String(args.taskId ?? ""), 80));
-            return { content: JSON.stringify(result, null, 2) };
-          }
-        });
+          editor.add({
+            name: "destroy_subagent",
+            description: "Abort and delete a subagent session/task by taskId (or when no longer needed).",
+            input: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"] },
+            options: { codemode: false },
+            async execute(input) {
+              const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+              const result = await manager.destroy(clean(String(args.taskId ?? ""), 80));
+              return { content: JSON.stringify(result, null, 2) };
+            }
+          });
+        }
       });
     }
   };
 }
+

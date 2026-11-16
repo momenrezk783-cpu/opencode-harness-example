@@ -212,6 +212,7 @@ export function useOpenCodeSession(
             factoryState: message.state,
             error: undefined
           }));
+          return;
         case "subagents_state":
           setState((current) => ({ ...current, subagentTasks: message.tasks }));
           return;

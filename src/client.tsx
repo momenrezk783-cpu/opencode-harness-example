@@ -648,6 +648,7 @@ function App() {
     setSessionSelected(false);
     setSession("");
   }, []);
+  const clearSession = handleUnknownSession;
 
   const {
     status,
