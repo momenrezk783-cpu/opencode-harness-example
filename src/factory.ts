@@ -851,7 +851,7 @@ export class MizanFactoryEngine {
     data.traces = [trace, ...data.traces].slice(0, 40);
     data.lastSimulation = trace;
     this.#diagnostics?.recordSpan({
-      category: "voice_agent_rpc",
+      category: "voice_agent",
       operation: `factory_simulate:${project.slug}@v${versionObj.version}`,
       durationMs: llmMs,
       ok: true
