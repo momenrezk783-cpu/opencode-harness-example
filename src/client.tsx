@@ -668,6 +668,7 @@ function App() {
     diagnostics,
     voiceCorrelation,
     factoryState,
+    factoryStatus,
     manageMcp,
     refreshDiagnostics,
     correlateVoiceCall,
@@ -695,6 +696,7 @@ function App() {
     removeSession,
     subagentTasks,
     refreshSubagents,
+    startSubagentTask,
     replySubagentTask,
     destroySubagentTask,
     setModelPolicy,
@@ -706,7 +708,7 @@ function App() {
   const hasLiveDeltas = Object.keys(live).length > 0;
 
   useEffect(() => {
-    const project = factoryState?.projects.find((p) => p.slug === selectedSlug) ?? factoryState?.projects[0];
+    const project = factoryState?.projects.find((p) => p.slug === selectedSlug);
     if (!project) return;
     const activeVer =
       project.versions.find((v) => v.version === project.activeVersion) ??
@@ -1079,6 +1081,7 @@ function App() {
               onClick={() => {
                 setActiveTab("studio");
                 refreshFactory();
+                if (window.innerWidth < 1024) setSessionsOpen(false);
               }}
               className="mizan-sidebar-nav-item w-full justify-between text-left"
               data-active={activeTab === "studio"}
@@ -1094,28 +1097,35 @@ function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab("chat");
-                setPrompt(
+                startSubagentTask(
+                  "worker_auditor",
+                  "Audit Cloudflare Worker bindings, Durable Object state, and latency metrics.",
+                  "Sidebar Subagents & Audit button"
+                );
+                handleQuickReply(
                   "Use invoke_subagent with role 'worker_auditor' to inspect our Cloudflare Worker bindings and latency metrics."
                 );
+                setActiveTab("chat");
+                if (window.innerWidth < 1024) setSessionsOpen(false);
               }}
               className="mizan-sidebar-nav-item w-full text-left"
             >
               <BrainIcon size={15} className="text-[#C8A36A]" />
-              <span>Subagents & Audit</span>
+              <span>Subagents &amp; Audit</span>
             </button>
             <button
               type="button"
               onClick={() => {
                 setActiveTab("diagnostics");
                 refreshDiagnostics(true);
+                if (window.innerWidth < 1024) setSessionsOpen(false);
               }}
               className="mizan-sidebar-nav-item w-full justify-between text-left"
               data-active={activeTab === "diagnostics"}
             >
               <span className="inline-flex items-center gap-2.5">
                 <ShieldCheckIcon size={15} className="text-[#C8A36A]" />
-                <span>Diagnostics & Voice</span>
+                <span>Diagnostics &amp; Voice</span>
               </span>
               <span className="rounded bg-[#C8A36A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8A36A]">
                 {diagnostics?.overallStatus ?? "live"}
@@ -1133,23 +1143,25 @@ function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab("chat");
-                setPrompt(
+                handleQuickReply(
                   "Inspect GitHub repository files and recent Pull Requests using github_list_files."
                 );
+                setActiveTab("chat");
+                if (window.innerWidth < 1024) setSessionsOpen(false);
               }}
               className="mizan-sidebar-nav-item w-full text-left"
             >
               <GitBranchIcon size={15} className="text-[#C8A36A]" />
-              <span>GitHub & PRs</span>
+              <span>GitHub &amp; PRs</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setActiveTab("chat");
-                setPrompt(
-                  "Check MizanDevSandbox container readiness and workspace files."
+                handleQuickReply(
+                  "Check MizanDevSandbox container readiness and list /workspace/projects files."
                 );
+                setActiveTab("chat");
+                if (window.innerWidth < 1024) setSessionsOpen(false);
               }}
               className="mizan-sidebar-nav-item w-full justify-between text-left"
             >
@@ -1288,9 +1300,29 @@ function App() {
                 <RefreshIcon size={14} />
               </button>
             </div>
+            <div className="mb-2 flex flex-wrap gap-1 px-2">
+              {(
+                [
+                  ["factory_architect", "+ Architect", `Audit /workspace/projects/${selectedSlug}`],
+                  ["red_team_evaluator", "+ Red-Team", `Stress-test ${selectedSlug} against PII & dialect drift`],
+                  ["researcher", "+ Researcher", "Inspect /workspace files and summarize entry points"],
+                  ["security_gate", "+ Security", "Scan /workspace for exposed secrets and traversal"]
+                ] as const
+              ).map(([role, label, defaultTask]) => (
+                <button
+                  key={role}
+                  type="button"
+                  disabled={!connected}
+                  onClick={() => startSubagentTask(role, defaultTask, "Quick-launch from sidebar")}
+                  className="rounded border border-[#C8A36A]/30 bg-[#082840]/60 px-1.5 py-0.5 text-[10px] text-[#C8A36A] hover:bg-[#C8A36A]/20 disabled:opacity-40"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="max-h-56 space-y-1.5 overflow-y-auto px-1">
               {subagentTasks.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-[#C4BAA6]/60">No subagent tasks.</p>
+                <p className="px-2 py-1 text-[11px] text-[#C4BAA6]/60">Click a subagent button above to launch a background audit.</p>
               ) : subagentTasks.map((task) => (
                 <div key={task.taskId} className="rounded-lg border border-[#C8A36A]/20 bg-[#082840]/45 p-2 text-[11px]">
                   <div className="flex items-start justify-between gap-2">
@@ -1301,6 +1333,12 @@ function App() {
                     <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${task.status === "waiting_input" ? "bg-amber-500/20 text-amber-200" : task.status === "running" ? "bg-[#C8A36A]/20 text-[#C8A36A]" : task.status === "completed" ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>{task.status}</span>
                   </div>
                   <p className="mt-1 line-clamp-2 text-[#C4BAA6]">{task.task}</p>
+                  {task.findings?.length ? (
+                    <p className="mt-1 text-[10px] text-emerald-300">{task.findings[0]}</p>
+                  ) : null}
+                  {task.result ? (
+                    <p className="mt-1 line-clamp-3 rounded bg-[#07111A]/80 p-1.5 font-mono text-[10px] text-[#F7F4EC]">{task.result}</p>
+                  ) : null}
                   {task.question ? <p className="mt-1 rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-amber-100"><strong>Q:</strong> {task.question}</p> : null}
                   {task.error ? <p className="mt-1 text-red-300">{task.error}</p> : null}
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1664,16 +1702,49 @@ function App() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    disabled={!connected}
-                    onClick={() => refreshFactory()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#C8A36A]/30 bg-[#082840]/60 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]"
-                  >
-                    <RefreshIcon size={12} />
-                    <span>Sync Factory</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!connected}
+                      onClick={() => {
+                        handleQuickReply(
+                          `Inspect /workspace/projects/${draftSlug}/manifest.json and /workspace/projects/${draftSlug}/index.ts, then propose improvements for project "${draftName}" (${draftKind}).`
+                        );
+                        setActiveTab("chat");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                    >
+                      <SparkleIcon size={12} weight="fill" />
+                      <span>Build {draftSlug} with Agent</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!connected}
+                      onClick={() => refreshFactory()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#C8A36A]/30 bg-[#082840]/60 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]"
+                    >
+                      <RefreshIcon size={12} />
+                      <span>Sync Factory</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Live Factory Activity / Output Banner */}
+                {factoryStatus ? (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200"
+                  >
+                    <span className="font-mono">{factoryStatus}</span>
+                    <button
+                      type="button"
+                      onClick={() => openWorkspaceFile(`/workspace/projects/${draftSlug}/manifest.json`)}
+                      className="rounded border border-emerald-400/40 bg-[#07111A]/70 px-2 py-0.5 font-mono text-[11px] text-emerald-200 hover:bg-[#07111A]"
+                    >
+                      View /workspace/projects/{draftSlug}/manifest.json
+                    </button>
+                  </div>
+                ) : null}
 
                 {/* SUB-TAB 1: BUILD & VERSION */}
                 {studioSubTab === "builder" ? (
@@ -1686,41 +1757,74 @@ function App() {
                         </h3>
                         <button
                           type="button"
+                          disabled={!connected}
                           onClick={() => {
-                            const slug = `custom-agent-${Math.floor(10 + Math.random() * 89)}`;
+                            const slug = `mizan-project-${Math.floor(10 + Math.random() * 89)}`;
+                            const name = `Mizan Project ${slug.slice(-2)}`;
+                            const greeting = "أهلاً بحضرتك يا فندم، أقدر أساعدك إزاي النهارده؟";
+                            const customization = "مشروع جديد في مصنع ميزان — التزم بالعامية المصرية المهذبة.";
+                            const knowledge = "مواعيد العمل يومياً من 10 صباحاً حتى 10 مساءً.";
                             setSelectedSlug(slug);
                             setDraftSlug(slug);
-                            setDraftName("New Mizan Project");
+                            setDraftName(name);
                             setDraftKind("voice_agent");
+                            setDraftIndustry("general");
+                            setDraftGreeting(greeting);
+                            setDraftCustomization(customization);
+                            setDraftKnowledge(knowledge);
+                            setDraftNotes("Initial scaffold from Studio Factory");
+                            publishFactoryProject({
+                              slug,
+                              name,
+                              kind: "voice_agent",
+                              industry: "general",
+                              voiceId: draftVoiceId,
+                              greeting,
+                              tenantCustomization: customization,
+                              knowledgeText: knowledge,
+                              notes: "Initial scaffold from Studio Factory"
+                            });
                           }}
-                          className="rounded border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#F7F4EC]"
+                          className="rounded border border-[#C8A36A]/40 bg-[#C8A36A]/20 px-2.5 py-1 text-[11px] font-semibold text-[#F7F4EC] hover:bg-[#C8A36A]/35 disabled:opacity-40"
                         >
-                          + New Project
+                          + Start New Project
                         </button>
                       </div>
 
                       <div className="space-y-2">
                         {(factoryState?.projects ?? []).map((proj) => (
-                          <button
+                          <div
                             key={proj.slug}
-                            type="button"
-                            onClick={() => setSelectedSlug(proj.slug)}
-                            className={`w-full rounded-lg border p-2.5 text-left transition flex items-center justify-between gap-2 ${
+                            className={`w-full rounded-lg border p-2.5 transition flex items-center justify-between gap-2 ${
                               proj.slug === selectedSlug
                                 ? "border-[#C8A36A] bg-[#082840]/70"
                                 : "border-[#C8A36A]/15 bg-[#082840]/25 hover:border-[#C8A36A]/40"
                             }`}
                           >
-                            <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSlug(proj.slug)}
+                              className="min-w-0 flex-1 text-left"
+                            >
                               <p className="truncate text-xs font-semibold text-[#F7F4EC]">{proj.name}</p>
                               <p className="truncate font-mono text-[10px] text-[#C4BAA6]">
                                 {proj.slug} · {proj.kind}
                               </p>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openWorkspaceFile(`/workspace/projects/${proj.slug}/index.ts`)}
+                                className="rounded border border-[#C8A36A]/30 bg-[#07111A] px-1.5 py-0.5 font-mono text-[10px] text-[#C4BAA6] hover:text-[#F7F4EC]"
+                                title={`Open /workspace/projects/${proj.slug}/index.ts`}
+                              >
+                                code
+                              </button>
+                              <span className="rounded border border-[#C8A36A]/35 bg-[#07111A] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#C8A36A]">
+                                v{proj.activeVersion}
+                              </span>
                             </div>
-                            <span className="shrink-0 rounded border border-[#C8A36A]/35 bg-[#07111A] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#C8A36A]">
-                              v{proj.activeVersion}
-                            </span>
-                          </button>
+                          </div>
                         ))}
                       </div>
 
@@ -1747,13 +1851,22 @@ function App() {
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
                           OTA Project Builder &amp; Version Control
                         </h3>
-                        <button
-                          type="button"
-                          onClick={() => openWorkspaceFile(`/workspace/projects/${draftSlug}/manifest.json`)}
-                          className="rounded border border-[#C8A36A]/30 bg-[#082840]/60 px-2.5 py-1 font-mono text-[11px] text-[#C8A36A] hover:bg-[#082840]"
-                        >
-                          Open /workspace/projects/{draftSlug}/manifest.json
-                        </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openWorkspaceFile(`/workspace/projects/${draftSlug}/manifest.json`)}
+                            className="rounded border border-[#C8A36A]/30 bg-[#082840]/60 px-2 py-1 font-mono text-[10px] text-[#C8A36A] hover:bg-[#082840]"
+                          >
+                            manifest.json
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openWorkspaceFile(`/workspace/projects/${draftSlug}/index.ts`)}
+                            className="rounded border border-[#C8A36A]/30 bg-[#082840]/60 px-2 py-1 font-mono text-[10px] text-[#C8A36A] hover:bg-[#082840]"
+                          >
+                            index.ts
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
@@ -1865,7 +1978,8 @@ function App() {
                         <button
                           type="button"
                           disabled={!connected}
-                          onClick={() =>
+                          onClick={() => {
+                            setSelectedSlug(draftSlug);
                             publishFactoryProject({
                               slug: draftSlug,
                               name: draftName,
@@ -1876,8 +1990,8 @@ function App() {
                               tenantCustomization: draftCustomization,
                               knowledgeText: draftKnowledge,
                               notes: draftNotes
-                            })
-                          }
+                            });
+                          }}
                           className="rounded-lg border border-[#C8A36A] bg-[#C8A36A]/25 px-3 py-1.5 text-xs font-semibold text-[#F7F4EC] hover:bg-[#C8A36A]/35"
                         >
                           Publish New Version (OTA)
@@ -1968,7 +2082,16 @@ function App() {
                         <button
                           key={sample}
                           type="button"
-                          onClick={() => setSimInputText(sample)}
+                          onClick={() => {
+                            setSimInputText(sample);
+                            simulateFactoryTurn({
+                              slug: selectedSlug,
+                              message: sample,
+                              ...(abCompareEnabled
+                                ? { version: abVersionA, compareWithVersion: abVersionB }
+                                : {})
+                            });
+                          }}
                           className="rounded border border-[#C8A36A]/25 bg-[#082840]/45 px-2.5 py-1 text-xs text-[#F7F4EC] hover:border-[#C8A36A]"
                         >
                           {sample}
@@ -2078,12 +2201,16 @@ function App() {
                         </button>
                         <button
                           type="button"
+                          disabled={!connected}
                           onClick={() => {
-                            setPrompt(
-                              `Use invoke_subagent with role 'red_team_evaluator' to audit project ${selectedSlug} and run factory_run_gates.`
+                            runFactoryGates(selectedSlug);
+                            startSubagentTask(
+                              "red_team_evaluator",
+                              `Stress-test project "${selectedSlug}" against Egyptian PII leaks, dialect drift, and prompt injection.`,
+                              "Studio Red-Team Gate button"
                             );
                           }}
-                          className="rounded-lg border border-[#C8A36A]/35 bg-[#082840]/60 px-3 py-1.5 text-xs text-[#C8A36A]"
+                          className="rounded-lg border border-[#C8A36A]/35 bg-[#082840]/60 px-3 py-1.5 text-xs text-[#C8A36A] hover:bg-[#082840]"
                         >
                           Auto-Audit with Red-Team Subagent
                         </button>
@@ -2312,11 +2439,17 @@ function App() {
                         </button>
                         <button
                           type="button"
+                          disabled={!connected}
                           onClick={() => {
-                            setActiveTab("chat");
-                            setPrompt(
+                            startSubagentTask(
+                              "voice_diagnostics",
+                              `Analyze call ${voiceCallId} (honorificHits=${voiceHonorifics}, msaHits=${voiceMsaHits}, llmErrors=${voiceLlmErrors}, turns=${voiceTurns}, resolved=${voiceResolved}).`,
+                              "Diagnostics Call Correlator"
+                            );
+                            handleQuickReply(
                               `Use invoke_subagent with role 'voice_diagnostics' to analyze call ${voiceCallId} (honorificHits=${voiceHonorifics}, msaHits=${voiceMsaHits}, llmErrors=${voiceLlmErrors}, turns=${voiceTurns}, resolved=${voiceResolved}).`
                             );
+                            setActiveTab("chat");
                           }}
                           className="rounded-lg border border-[#C8A36A]/30 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]"
                         >
@@ -2492,7 +2625,7 @@ function App() {
                     key={pill.label}
                     type="button"
                     disabled={!connected}
-                    onClick={() => setPrompt(pill.value)}
+                    onClick={() => handleQuickReply(pill.value)}
                     className="mizan-pill"
                   >
                     {pill.icon}

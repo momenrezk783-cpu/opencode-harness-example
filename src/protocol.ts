@@ -60,6 +60,13 @@ export type ClientMessage =
   | { readonly type: "create"; readonly id?: string }
   | { readonly type: "delete"; readonly id?: string; readonly sessionId: string }
   | { readonly type: "subagents_list"; readonly id?: string }
+  | {
+      readonly type: "subagent_create";
+      readonly id?: string;
+      readonly role: string;
+      readonly task: string;
+      readonly reason?: string;
+    }
   | { readonly type: "subagent_reply"; readonly id?: string; readonly taskId: string; readonly reply: string; readonly terminate?: boolean }
   | { readonly type: "subagent_destroy"; readonly id?: string; readonly taskId: string }
   | { readonly type: "resync"; readonly id?: string }

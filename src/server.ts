@@ -152,6 +152,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
     this.mcp,
     {
       list: () => this.subagents.list(),
+      create: (role, task, reason) =>
+        this.subagents.create(role as never, task, reason),
       reply: (taskId, reply, terminate) => this.subagents.reply(taskId, reply, terminate),
       destroy: (taskId) => this.subagents.destroy(taskId),
       setOnChange: (cb) => this.subagents.setOnChange(cb)

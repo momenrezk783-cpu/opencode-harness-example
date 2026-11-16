@@ -89,6 +89,7 @@ type State = {
   readonly diagnostics: DiagnosticsReport | undefined;
   readonly voiceCorrelation: VoiceCallCorrelationReport | undefined;
   readonly factoryState: FactoryStateSnapshot | undefined;
+  readonly factoryStatus: string;
   readonly subagentTasks: readonly import("./protocol").SubagentTaskView[];
   readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
   readonly workspacePath: string;
@@ -114,6 +115,7 @@ const INITIAL_STATE: State = {
   diagnostics: undefined,
   voiceCorrelation: undefined,
   factoryState: undefined,
+  factoryStatus: "",
   subagentTasks: [],
   workspaceEntries: [],
   workspacePath: "/workspace",
@@ -210,6 +212,11 @@ export function useOpenCodeSession(
           setState((current) => ({
             ...current,
             factoryState: message.state,
+            factoryStatus:
+              current.factoryStatus && current.factoryStatus.endsWith("…")
+                ? `${current.factoryStatus.replace(/…$/, "")} — completed (${message.state.projects.length} projects synced in /workspace/projects/*)`
+                : current.factoryStatus ||
+                  `Factory synced: ${message.state.projects.length} active projects in /workspace/projects/*`,
             error: undefined
           }));
           return;
@@ -315,6 +322,11 @@ export function useOpenCodeSession(
     (message: ClientMessage) => {
       if (agent.readyState === WebSocket.OPEN) {
         agent.send(JSON.stringify(message));
+      } else {
+        setState((current) => ({
+          ...current,
+          error: "Connection to Mizan Agent is still opening — please wait a second and try again."
+        }));
       }
     },
     [agent]
@@ -393,38 +405,61 @@ export function useOpenCodeSession(
     [send]
   );
 
-  const refreshFactory = useCallback(
-    () => send({ type: "factory_get", id: crypto.randomUUID() }),
-    [send]
-  );
+  const refreshFactory = useCallback(() => {
+    setState((current) => ({
+      ...current,
+      factoryStatus: "Syncing Factory projects and /workspace/projects/*…"
+    }));
+    send({ type: "factory_get", id: crypto.randomUUID() });
+  }, [send]);
 
   const publishFactoryProject = useCallback(
-    (payload: PublishProjectInput) =>
-      send({ type: "factory_publish", id: crypto.randomUUID(), payload }),
+    (payload: PublishProjectInput) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Publishing new immutable version for "${payload.slug}" and writing /workspace/projects/${payload.slug}/manifest.json…`
+      }));
+      send({ type: "factory_publish", id: crypto.randomUUID(), payload });
+    },
     [send]
   );
 
   const activateFactoryVersion = useCallback(
-    (slug: string, version: number) =>
-      send({ type: "factory_activate", id: crypto.randomUUID(), slug, version }),
+    (slug: string, version: number) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Activating ${slug} @ v${version} and syncing /workspace/projects/${slug}/…`
+      }));
+      send({ type: "factory_activate", id: crypto.randomUUID(), slug, version });
+    },
     [send]
   );
 
   const rollbackFactoryProject = useCallback(
-    (slug: string) =>
-      send({ type: "factory_rollback", id: crypto.randomUUID(), slug }),
+    (slug: string) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Rolling back ${slug} to previous immutable version…`
+      }));
+      send({ type: "factory_rollback", id: crypto.randomUUID(), slug });
+    },
     [send]
   );
 
   const diffFactoryVersions = useCallback(
-    (slug: string, fromVersion?: number, toVersion?: number) =>
+    (slug: string, fromVersion?: number, toVersion?: number) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Computing unified diff for ${slug}…`
+      }));
       send({
         type: "factory_diff",
         id: crypto.randomUUID(),
         slug,
         ...(fromVersion !== undefined ? { fromVersion } : {}),
         ...(toVersion !== undefined ? { toVersion } : {})
-      }),
+      });
+    },
     [send]
   );
 
@@ -434,33 +469,50 @@ export function useOpenCodeSession(
       message: string;
       version?: number;
       compareWithVersion?: number;
-    }) =>
+    }) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: input.compareWithVersion
+          ? `Running A/B Version Arena on ${input.slug} (v${input.version} vs v${input.compareWithVersion})…`
+          : `Simulating turn on ${input.slug} (Egyptian PII scrubber + Arabic Output Guard)…`
+      }));
       send({
         type: "factory_simulate",
         id: crypto.randomUUID(),
         ...input
-      }),
+      });
+    },
     [send]
   );
 
   const runFactoryGates = useCallback(
-    (slug?: string) =>
+    (slug?: string) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Running 5-Stage CI/CD Release Gates & Adversarial Red-Team battery on ${slug ?? "active project"}…`
+      }));
       send({
         type: "factory_run_gates",
         id: crypto.randomUUID(),
         ...(slug ? { slug } : {})
-      }),
+      });
+    },
     [send]
   );
 
   const exportFactoryBundle = useCallback(
-    (slug: string, version?: number) =>
+    (slug: string, version?: number) => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Generating HMAC-SHA256 signed release bundle for ${slug}${version ? ` @ v${version}` : ""}…`
+      }));
       send({
         type: "factory_export",
         id: crypto.randomUUID(),
         slug,
         ...(version !== undefined ? { version } : {})
-      }),
+      });
+    },
     [send]
   );
 
@@ -577,6 +629,22 @@ export function useOpenCodeSession(
     () => send({ type: "subagents_list", id: crypto.randomUUID() }),
     [send]
   );
+  const startSubagentTask = useCallback(
+    (role: string, task: string, reason = "Started from UI") => {
+      setState((current) => ({
+        ...current,
+        factoryStatus: `Launched subagent "${role}": ${task}`
+      }));
+      send({
+        type: "subagent_create",
+        id: crypto.randomUUID(),
+        role,
+        task,
+        reason
+      });
+    },
+    [send]
+  );
   const replySubagentTask = useCallback(
     (taskId: string, reply: string, terminate = false) =>
       send({ type: "subagent_reply", id: crypto.randomUUID(), taskId, reply, terminate }),
@@ -614,8 +682,11 @@ export function useOpenCodeSession(
     runFactoryGates,
     exportFactoryBundle,
     refreshSubagents,
+    startSubagentTask,
     replySubagentTask,
     destroySubagentTask,
+    subagentSessions: state.subagentTasks,
+    abortSubagent: destroySubagentTask,
     fail,
     clearError
   };

@@ -76,6 +76,11 @@ export interface SessionFactoryBridge {
 
 export interface SessionSubagentBridge {
   list(): readonly import("./protocol").SubagentTaskView[];
+  create?(
+    role: string,
+    task: string,
+    reason: string
+  ): Promise<import("./protocol").SubagentTaskView>;
   reply(taskId: string, reply: string, terminate?: boolean): Promise<import("./protocol").SubagentTaskView>;
   destroy(taskId: string): Promise<import("./protocol").SubagentTaskView>;
   setOnChange(cb: (tasks: readonly import("./protocol").SubagentTaskView[]) => void): void;
@@ -625,6 +630,16 @@ export class OpenCodeSessionSockets {
         const tasks = this.#subagents.list();
         send(connection, { type: "subagents_state", tasks });
         return { tasks };
+      }
+      case "subagent_create": {
+        if (!this.#subagents?.create) throw new Error("Subagent manager is not configured");
+        const task = await this.#subagents.create(
+          String(message.role ?? "researcher"),
+          String(message.task ?? ""),
+          String(message.reason ?? "Started from UI")
+        );
+        this.broadcastSubagentTasks(this.#subagents.list());
+        return task;
       }
       case "subagent_reply": {
         if (!this.#subagents) throw new Error("Subagent manager is not configured");
