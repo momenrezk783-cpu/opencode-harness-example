@@ -86,6 +86,7 @@ type State = {
   readonly mcpServers: readonly McpServerView[];
   readonly diagnostics: DiagnosticsReport | undefined;
   readonly voiceCorrelation: VoiceCallCorrelationReport | undefined;
+  readonly subagentTasks: readonly import("./protocol").SubagentTaskView[];
   readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
   readonly workspacePath: string;
   readonly transferStatus: string;
@@ -109,6 +110,7 @@ const INITIAL_STATE: State = {
   mcpServers: [],
   diagnostics: undefined,
   voiceCorrelation: undefined,
+  subagentTasks: [],
   workspaceEntries: [],
   workspacePath: "/workspace",
   transferStatus: "",
@@ -199,6 +201,9 @@ export function useOpenCodeSession(
               ? { voiceCorrelation: message.voiceCorrelation }
               : {})
           }));
+          return;
+        case "subagents_state":
+          setState((current) => ({ ...current, subagentTasks: message.tasks }));
           return;
         case "workspace_downloaded": {
           const bytes = Uint8Array.from(atob(message.contentBase64), (character) => character.charCodeAt(0));
@@ -438,6 +443,42 @@ export function useOpenCodeSession(
     [agent, send]
   );
 
+  const removeSession = useCallback(
+    (sessionId: string) =>
+      new Promise<void>((resolve, reject) => {
+        const id = crypto.randomUUID();
+        const done = () => {
+          clearTimeout(timer);
+          agent.removeEventListener("message", onMessage);
+          agent.removeEventListener("close", onClose);
+        };
+        const onClose = () => {
+          done();
+          reject(new Error("The connection closed before the session was deleted"));
+        };
+        const onMessage = (event: MessageEvent) => {
+          let message: ServerMessage;
+          try {
+            message = JSON.parse(String(event.data)) as ServerMessage;
+          } catch {
+            return;
+          }
+          if (!("id" in message) || message.id !== id) return;
+          done();
+          if (message.type === "error") reject(new Error(message.message));
+          else resolve();
+        };
+        const timer = setTimeout(() => {
+          done();
+          reject(new Error("Deleting the session timed out"));
+        }, 30_000);
+        agent.addEventListener("message", onMessage);
+        agent.addEventListener("close", onClose);
+        send({ type: "delete", id, sessionId });
+      }),
+    [agent, send]
+  );
+
   /** Show an error from an action the server never answered. */
   const fail = useCallback((error: unknown) => {
     setState((current) => ({
@@ -450,6 +491,21 @@ export function useOpenCodeSession(
     setState((current) => ({ ...current, error: undefined }));
   }, []);
 
+  const refreshSubagents = useCallback(
+    () => send({ type: "subagents_list", id: crypto.randomUUID() }),
+    [send]
+  );
+  const replySubagentTask = useCallback(
+    (taskId: string, reply: string, terminate = false) =>
+      send({ type: "subagent_reply", id: crypto.randomUUID(), taskId, reply, terminate }),
+    [send]
+  );
+  const destroySubagentTask = useCallback(
+    (taskId: string) =>
+      send({ type: "subagent_destroy", id: crypto.randomUUID(), taskId }),
+    [send]
+  );
+
   return {
     ...state,
     replyQuestion,
@@ -458,6 +514,7 @@ export function useOpenCodeSession(
     submit,
     abort,
     create,
+    removeSession,
     setModelPolicy,
     manageMcp,
     refreshDiagnostics,
@@ -466,6 +523,9 @@ export function useOpenCodeSession(
     uploadWorkspaceFile,
     downloadWorkspaceFile,
     openWorkspaceFile,
+    refreshSubagents,
+    replySubagentTask,
+    destroySubagentTask,
     fail,
     clearError
   };

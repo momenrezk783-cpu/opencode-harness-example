@@ -45,7 +45,24 @@ import {
   type LiveText
 } from "./use-opencode-session";
 import type { ModelSelectionPolicy } from "./model-router";
-import type { SubagentReport } from "./subagents";
+type SubagentReport = {
+  readonly ok: boolean;
+  readonly subagentRole?: string;
+  readonly roleTitle?: string;
+  readonly role?: string;
+  readonly task: string;
+  readonly sessionId?: string;
+  readonly taskId?: string;
+  readonly status?: string;
+  readonly question?: string;
+  readonly reason?: string;
+  readonly durationMs?: number;
+  readonly inspectedPaths?: readonly string[];
+  readonly findings?: readonly string[];
+  readonly recommendation?: string;
+  readonly result?: string;
+  readonly error?: string;
+};
 import type { QuestionForm } from "./questions";
 import "./styles.css";
 
@@ -160,14 +177,9 @@ function toolOutput(part: ToolPart): string {
 function parseSubagentReport(output: string): SubagentReport | null {
   if (!output) return null;
   try {
-    const parsed = JSON.parse(output) as SubagentReport;
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      typeof parsed.subagentRole === "string" &&
-      Array.isArray(parsed.findings)
-    ) {
-      return parsed;
+    const parsed = JSON.parse(output) as SubagentReport & { tasks?: unknown };
+    if (parsed && typeof parsed === "object" && (parsed.taskId || parsed.sessionId || parsed.role || parsed.subagentRole || parsed.tasks)) {
+      return parsed as SubagentReport;
     }
   } catch {
     // Fallback to raw output view
@@ -193,7 +205,7 @@ function ToolCard({
   const failed = status === "error";
   const done = status === "completed";
   const needsApproval = output.includes("CONFIRMATION_REQUIRED");
-  const isSubagent = part.name === "invoke_subagent";
+  const isSubagent = part.name === "invoke_subagent" || part.name === "reply_subagent" || part.name === "destroy_subagent" || part.name === "list_subagents";
   const isTerminalTool = TERMINAL_TOOL_NAMES.has(part.name);
   const subagentReport = isSubagent ? parseSubagentReport(output) : null;
 
@@ -239,8 +251,8 @@ function ToolCard({
         )}
         <span className="min-w-0 flex-1 truncate text-xs text-[#F7F4EC]">
           <span className="font-mono font-semibold text-[#C8A36A]">
-            {isSubagent && subagentReport
-              ? `Subagent · ${subagentReport.roleTitle}`
+            {isSubagent
+              ? `Subagent · ${subagentReport?.roleTitle ?? subagentReport?.role ?? part.name}`
               : isTerminalTool
                 ? `$ ${part.name}`
                 : part.name}
@@ -253,10 +265,10 @@ function ToolCard({
             <span className="ml-2 text-[#C4BAA6]">{output}</span>
           ) : null}
         </span>
-        {subagentReport ? (
-          <span className="font-mono text-[10px] text-[#C4BAA6]">
-            {subagentReport.durationMs}ms
-          </span>
+        {subagentReport?.durationMs ? (
+          <span className="font-mono text-[10px] text-[#C4BAA6]">{subagentReport.durationMs}ms</span>
+        ) : subagentReport?.status ? (
+          <span className="font-mono text-[10px] text-[#C4BAA6]">{subagentReport.status}</span>
         ) : null}
         <Badge variant={failed ? "destructive" : "secondary"}>
           {failed
@@ -273,21 +285,30 @@ function ToolCard({
         {subagentReport ? (
           <div className="space-y-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#C4BAA6]">
-              <span>
-                Task: <strong className="text-[#F7F4EC]">{subagentReport.task}</strong>
-              </span>
+              <span>Task: <strong className="text-[#F7F4EC]">{subagentReport.task ?? part.name}</strong></span>
               <span className="font-mono text-[10px]">
-                Session: {subagentReport.sessionId}
+                {subagentReport.taskId ? `Task: ${subagentReport.taskId}` : subagentReport.sessionId ? `Session: ${subagentReport.sessionId}` : null}
               </span>
             </div>
-            <ul className="list-disc space-y-1 pl-4 text-[#F7F4EC]">
-              {subagentReport.findings.map((finding, idx) => (
-                <li key={idx}>{finding}</li>
-              ))}
-            </ul>
-            <div className="rounded-lg border border-[#C8A36A]/25 bg-[#07111A]/80 px-3 py-2 text-[11px] text-[#C8A36A]">
-              <strong>Recommendation:</strong> {subagentReport.recommendation}
-            </div>
+            {subagentReport.reason ? <p className="text-[11px] text-[#C4BAA6]"><strong>Reason:</strong> {subagentReport.reason}</p> : null}
+            {subagentReport.question ? <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100"><strong>Needs reply:</strong> {subagentReport.question}</div> : null}
+            {subagentReport.error ? <p className="text-[11px] text-red-300">{subagentReport.error}</p> : null}
+            {Array.isArray(subagentReport.findings) && subagentReport.findings.length ? (
+              <ul className="list-disc space-y-1 pl-4 text-[#F7F4EC]">{subagentReport.findings.map((finding, idx) => <li key={idx}>{finding}</li>)}</ul>
+            ) : null}
+            {subagentReport.result ? <Block value={subagentReport.result} /> : null}
+            {subagentReport.recommendation ? (
+              <div className="rounded-lg border border-[#C8A36A]/25 bg-[#07111A]/80 px-3 py-2 text-[11px] text-[#C8A36A]"><strong>Recommendation:</strong> {subagentReport.recommendation}</div>
+            ) : null}
+            {Array.isArray((subagentReport as any).tasks) ? <Block value={(subagentReport as any).tasks} /> : null}
+            {subagentReport.taskId && onQuickReply ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {subagentReport.question ? (
+                  <button type="button" onClick={() => onQuickReply(`Compare subagent task ${subagentReport.taskId} (reason: ${JSON.stringify(subagentReport.reason ?? "")}, question: ${JSON.stringify(subagentReport.question ?? "")}) to our chat context and reply_subagent with the answer or terminate if unnecessary.`)} className="rounded-lg border border-[#C8A36A]/30 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]">Reply from chat context</button>
+                ) : null}
+                <button type="button" onClick={() => onQuickReply(`Call destroy_subagent for taskId "${subagentReport.taskId}".`)} className="rounded-lg border border-red-400/30 px-2.5 py-1 text-xs text-red-300 hover:bg-red-500/10">Destroy subagent</button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <>
@@ -625,6 +646,11 @@ function App() {
     submit: submitPrompt,
     abort,
     create,
+    removeSession,
+    subagentTasks,
+    refreshSubagents,
+    replySubagentTask,
+    destroySubagentTask,
     setModelPolicy,
     fail,
     clearError
@@ -1171,6 +1197,51 @@ function App() {
             </div>
           </div>
 
+          {/* Subagent Tasks */}
+          <div className="mt-3 border-b border-[#C8A36A]/15 pb-3">
+            <div className="mb-2 flex items-center justify-between px-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">Subagent tasks</p>
+              <button type="button" disabled={!connected} onClick={() => refreshSubagents()} className="rounded-md p-1 text-[#C8A36A] hover:bg-[#082840] disabled:opacity-40" aria-label="Refresh subagent tasks" title="Refresh">
+                <RefreshIcon size={14} />
+              </button>
+            </div>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto px-1">
+              {subagentTasks.length === 0 ? (
+                <p className="px-2 py-1 text-[11px] text-[#C4BAA6]/60">No subagent tasks.</p>
+              ) : subagentTasks.map((task) => (
+                <div key={task.taskId} className="rounded-lg border border-[#C8A36A]/20 bg-[#082840]/45 p-2 text-[11px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[#F7F4EC]">{task.roleTitle || task.role}</p>
+                      <p className="truncate font-mono text-[10px] text-[#C4BAA6]/70">{task.taskId}</p>
+                    </div>
+                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${task.status === "waiting_input" ? "bg-amber-500/20 text-amber-200" : task.status === "running" ? "bg-[#C8A36A]/20 text-[#C8A36A]" : task.status === "completed" ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>{task.status}</span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[#C4BAA6]">{task.task}</p>
+                  {task.question ? <p className="mt-1 rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-amber-100"><strong>Q:</strong> {task.question}</p> : null}
+                  {task.error ? <p className="mt-1 text-red-300">{task.error}</p> : null}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {task.status === "waiting_input" || task.status === "running" ? (
+                      <button type="button" disabled={!connected} onClick={() => {
+                        const reply = window.prompt(`Reply to subagent ${task.taskId}${task.question ? `\nQuestion: ${task.question}` : ""}\n(Leave empty to cancel)`);
+                        if (reply && reply.trim()) replySubagentTask(task.taskId, reply.trim(), false);
+                      }} className="rounded border border-[#C8A36A]/30 px-2 py-0.5 text-[#C8A36A] disabled:opacity-40">Reply</button>
+                    ) : null}
+                    {task.status === "waiting_input" || task.status === "running" ? (
+                      <button type="button" disabled={!connected} onClick={() => {
+                        const note = window.prompt(`Terminate ${task.taskId} with note (optional):`, "Answered from main chat context / no longer needed");
+                        if (note !== null) replySubagentTask(task.taskId, note || "Terminated from UI.", true);
+                      }} className="rounded border border-amber-400/30 px-2 py-0.5 text-amber-200 disabled:opacity-40">Stop</button>
+                    ) : null}
+                    <button type="button" disabled={!connected} onClick={() => {
+                      if (window.confirm(`Destroy subagent task ${task.taskId}?`)) destroySubagentTask(task.taskId);
+                    }} className="rounded border border-red-400/30 px-2 py-0.5 text-red-300 disabled:opacity-40">Destroy</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Chats / Sessions History */}
           <div className="mt-3 flex min-h-0 flex-1 flex-col">
             <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[#C4BAA6]/70">
@@ -1178,29 +1249,46 @@ function App() {
             </p>
             <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
               {sessions.map((info) => (
-                <button
-                  type="button"
+                <div
                   key={info.id}
-                  onClick={() => choose(info.id)}
                   data-active={info.id === session}
-                  className="mizan-sidebar-nav-item w-full text-left text-xs"
+                  className="mizan-sidebar-nav-item w-full gap-1 text-xs"
                 >
-                  {info.busy ? (
-                    <GearIcon
-                      size={13}
-                      className=" shrink-0 animate-spin text-[#C8A36A]"
-                    />
-                  ) : (
-                    <span className="size-2 shrink-0 rounded-full bg-[#C8A36A]/50" />
-                  )}
-                  <span className="flex-1 truncate">
-                    {info.title ??
-                      (info.id === ROOT_SESSION ? "Main Session" : info.id.slice(-10))}
-                  </span>
-                  {info.parent ? (
-                    <span className="text-[10px] text-[#C8A36A]">fork</span>
-                  ) : null}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => choose(info.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    {info.busy ? (
+                      <GearIcon size={13} className="shrink-0 animate-spin text-[#C8A36A]" />
+                    ) : (
+                      <span className="size-2 shrink-0 rounded-full bg-[#C8A36A]/50" />
+                    )}
+                    <span className="flex-1 truncate">
+                      {info.title ??
+                        (info.id === ROOT_SESSION ? "Main Session" : info.id.slice(-10))}
+                    </span>
+                    {info.parent ? <span className="text-[10px] text-[#C8A36A]">fork</span> : null}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    title="Delete chat"
+                    aria-label={`Delete chat ${info.id}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (!window.confirm("Delete this chat session?")) return;
+                      void removeSession(info.id)
+                        .then(() => {
+                          if (info.id === session) clearSession();
+                        })
+                        .catch(fail);
+                    }}
+                    className="shrink-0 rounded p-1 text-[#C4BAA6]/70 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-40"
+                  >
+                    <XIcon size={12} />
+                  </button>
+                </div>
               ))}
             </nav>
           </div>

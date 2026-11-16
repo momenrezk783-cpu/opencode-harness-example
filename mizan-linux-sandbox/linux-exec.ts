@@ -114,7 +114,7 @@ export function createLinuxSandboxPlugin(
         editor.add({
           name: "linux_sandbox_status",
           description:
-            "Safe Frame Read-Only: Check the MizanDevSandbox Linux container status, installed CLI versions (node, npm, git, python3), timeout limits, and synced /workspace files. Does not require confirmation.",
+            "Safe Frame Read-Only: Check the MizanDevSandbox Linux container status, installed CLI versions (node, npm, git, python3), timeout limits (up to 600s), and synced /workspace files. Does not require confirmation.",
           input: {
             type: "object",
             properties: {}
@@ -220,7 +220,7 @@ export function createLinuxSandboxPlugin(
               },
               timeoutSeconds: {
                 type: "number",
-                description: "Optional timeout in seconds (5 to 120, defaults to 60). Increase to 90-120 for git clone or npm install."
+                description: "Optional timeout in seconds (5 to 600, defaults to 120). Increase for git clone, installs, or builds."
               },
               background: {
                 type: "boolean",

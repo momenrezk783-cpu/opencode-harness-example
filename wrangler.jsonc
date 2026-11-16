@@ -15,12 +15,8 @@
   "containers": [
     {
       "class_name": "MizanDevSandbox",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "workspace": {
-          "dockerfile": "./mizan-linux-sandbox/Dockerfile"
-        }
-      }
+      "image": "./mizan-linux-sandbox/Dockerfile",
+      "max_instances": 10
     }
   ],
   "durable_objects": {

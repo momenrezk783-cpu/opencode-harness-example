@@ -52,6 +52,10 @@ export type ClientMessage =
   | { readonly type: "question_reply"; readonly id?: string; readonly formId: string; readonly answer: Record<string, string | string[]> }
   | { readonly type: "abort"; readonly id?: string }
   | { readonly type: "create"; readonly id?: string }
+  | { readonly type: "delete"; readonly id?: string; readonly sessionId: string }
+  | { readonly type: "subagents_list"; readonly id?: string }
+  | { readonly type: "subagent_reply"; readonly id?: string; readonly taskId: string; readonly reply: string; readonly terminate?: boolean }
+  | { readonly type: "subagent_destroy"; readonly id?: string; readonly taskId: string }
   | { readonly type: "resync"; readonly id?: string }
   | { readonly type: "mcp_list"; readonly id?: string }
   | { readonly type: "workspace_list"; readonly id?: string; readonly path: string }
@@ -97,10 +101,28 @@ export type ModelRouterState = {
   readonly activeModel: { readonly providerID: string; readonly id: string };
 };
 
+export type SubagentTaskView = {
+  readonly taskId: string;
+  readonly sessionId: string;
+  readonly role: string;
+  readonly roleTitle: string;
+  readonly task: string;
+  readonly reason: string;
+  readonly status: "running" | "waiting_input" | "completed" | "failed" | "stopped";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly question?: string;
+  readonly findings: readonly string[];
+  readonly recommendation?: string;
+  readonly result?: string;
+  readonly error?: string;
+};
+
 /** Server → client. */
 export type ServerMessage =
   | { readonly type: "permissions_state"; readonly session: OpenCodeSessionId; readonly permissions: readonly PermissionRequest[] }
   | { readonly type: "compact_state"; readonly session: OpenCodeSessionId; readonly status: "running" | "completed" | "failed" }
+  | { readonly type: "subagents_state"; readonly tasks: readonly SubagentTaskView[] }
   | { readonly type: "workspace_downloaded"; readonly name: string; readonly contentBase64: string }
   | { readonly type: "workspace_transfer_status"; readonly message: string }
   | { readonly type: "questions_state"; readonly session: OpenCodeSessionId; readonly questions: readonly QuestionForm[] }

@@ -36,7 +36,7 @@ import {
   createDiagnosticsPlugin,
   MizanDiagnosticsEngine
 } from "./diagnostics";
-import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
+import { createSubagentPlugin, SubagentTaskManager, SUBAGENT_DEFINITIONS } from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -99,7 +99,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
             getLearnings: async () =>
               (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
           }),
-          createSubagentPlugin(this.workspace, this.diagnostics),
+          createSubagentPlugin(this.subagents),
           createModernWebGuidancePlugin(),
           createInstalledSkillsPlugin(),
           createOperationalToolsPlugin(this.workspace, this.env, this.ctx.id.toString()),
@@ -124,6 +124,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
   });
 
   // App glue, not the harness: how this app puts sessions on a socket.
+  readonly subagents = new SubagentTaskManager(this.workspace, this.diagnostics, this.harness);
+
   readonly sockets = new OpenCodeSessionSockets(
     this.harness,
     (tag) => this.ctx.getWebSockets(tag),
@@ -132,6 +134,12 @@ export class OpenCodeAgent extends DurableObject<Env> {
       updateState: (patch) => this.#updateModelRouterState(patch)
     },
     this.mcp,
+    {
+      list: () => this.subagents.list(),
+      reply: (taskId, reply, terminate) => this.subagents.reply(taskId, reply, terminate),
+      destroy: (taskId) => this.subagents.destroy(taskId),
+      setOnChange: (cb) => this.subagents.setOnChange(cb)
+    },
     {
       list: async (path) => {
         const entries = await this.workspace.fs.readdir(path);
@@ -315,6 +323,7 @@ export class OpenCodeAgent extends DurableObject<Env> {
   /** Host startup, after the harness has opened OpenCode. */
   async onStart(): Promise<void> {
     await this.workspace.fs.mkdir("/workspace", { recursive: true });
+    this.subagents.setOnChange((tasks) => this.sockets.broadcastSubagentTasks(tasks));
     await this.#getModelRouterState();
     await this.sockets.reattach();
   }
