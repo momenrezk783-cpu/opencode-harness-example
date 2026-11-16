@@ -9,8 +9,10 @@ import { useAgent } from "agents/react";
 import { useCallback, useEffect, useState } from "react";
 import type {
   ClientMessage,
+  FactoryStateSnapshot,
   McpServerView,
   ModelRouterState,
+  PublishProjectInput,
   ServerMessage
 } from "./protocol";
 import type { ModelRouterPatch } from "./model-router";
@@ -86,6 +88,7 @@ type State = {
   readonly mcpServers: readonly McpServerView[];
   readonly diagnostics: DiagnosticsReport | undefined;
   readonly voiceCorrelation: VoiceCallCorrelationReport | undefined;
+  readonly factoryState: FactoryStateSnapshot | undefined;
   readonly subagentTasks: readonly import("./protocol").SubagentTaskView[];
   readonly workspaceEntries: readonly { name: string; path: string; isDirectory: boolean; size?: number }[];
   readonly workspacePath: string;
@@ -110,6 +113,7 @@ const INITIAL_STATE: State = {
   mcpServers: [],
   diagnostics: undefined,
   voiceCorrelation: undefined,
+  factoryState: undefined,
   subagentTasks: [],
   workspaceEntries: [],
   workspacePath: "/workspace",
@@ -202,6 +206,12 @@ export function useOpenCodeSession(
               : {})
           }));
           return;
+        case "factory_state":
+          setState((current) => ({
+            ...current,
+            factoryState: message.state,
+            error: undefined
+          }));
         case "subagents_state":
           setState((current) => ({ ...current, subagentTasks: message.tasks }));
           return;
@@ -382,6 +392,77 @@ export function useOpenCodeSession(
     [send]
   );
 
+  const refreshFactory = useCallback(
+    () => send({ type: "factory_get", id: crypto.randomUUID() }),
+    [send]
+  );
+
+  const publishFactoryProject = useCallback(
+    (payload: PublishProjectInput) =>
+      send({ type: "factory_publish", id: crypto.randomUUID(), payload }),
+    [send]
+  );
+
+  const activateFactoryVersion = useCallback(
+    (slug: string, version: number) =>
+      send({ type: "factory_activate", id: crypto.randomUUID(), slug, version }),
+    [send]
+  );
+
+  const rollbackFactoryProject = useCallback(
+    (slug: string) =>
+      send({ type: "factory_rollback", id: crypto.randomUUID(), slug }),
+    [send]
+  );
+
+  const diffFactoryVersions = useCallback(
+    (slug: string, fromVersion?: number, toVersion?: number) =>
+      send({
+        type: "factory_diff",
+        id: crypto.randomUUID(),
+        slug,
+        ...(fromVersion !== undefined ? { fromVersion } : {}),
+        ...(toVersion !== undefined ? { toVersion } : {})
+      }),
+    [send]
+  );
+
+  const simulateFactoryTurn = useCallback(
+    (input: {
+      slug: string;
+      message: string;
+      version?: number;
+      compareWithVersion?: number;
+    }) =>
+      send({
+        type: "factory_simulate",
+        id: crypto.randomUUID(),
+        ...input
+      }),
+    [send]
+  );
+
+  const runFactoryGates = useCallback(
+    (slug?: string) =>
+      send({
+        type: "factory_run_gates",
+        id: crypto.randomUUID(),
+        ...(slug ? { slug } : {})
+      }),
+    [send]
+  );
+
+  const exportFactoryBundle = useCallback(
+    (slug: string, version?: number) =>
+      send({
+        type: "factory_export",
+        id: crypto.randomUUID(),
+        slug,
+        ...(version !== undefined ? { version } : {})
+      }),
+    [send]
+  );
+
   const abort = useCallback(
     () => send({ type: "abort", id: crypto.randomUUID() }),
     [send]
@@ -523,6 +604,14 @@ export function useOpenCodeSession(
     uploadWorkspaceFile,
     downloadWorkspaceFile,
     openWorkspaceFile,
+    refreshFactory,
+    publishFactoryProject,
+    activateFactoryVersion,
+    rollbackFactoryProject,
+    diffFactoryVersions,
+    simulateFactoryTurn,
+    runFactoryGates,
+    exportFactoryBundle,
     refreshSubagents,
     replySubagentTask,
     destroySubagentTask,

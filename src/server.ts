@@ -36,6 +36,8 @@ import {
   createDiagnosticsPlugin,
   MizanDiagnosticsEngine
 } from "./diagnostics";
+import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
+import { createFactoryPlugin, MizanFactoryEngine } from "./factory";
 import { createSubagentPlugin, SubagentTaskManager, SUBAGENT_DEFINITIONS } from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
@@ -64,6 +66,12 @@ export class OpenCodeAgent extends DurableObject<Env> {
     ]
   });
   readonly mcp = new MizanMcpManager(this.ctx.storage as never, this.diagnostics);
+  readonly factory = new MizanFactoryEngine(
+    this.ctx.storage as never,
+    this.workspace,
+    this.env as never,
+    this.diagnostics
+  );
   readonly harness = new OpenCodeHarness({
     opencode: ({ storage }) =>
       OpenCodeWorkerd.create({
@@ -99,6 +107,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
             getLearnings: async () =>
               (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
           }),
+          createSubagentPlugin(this.workspace, this.diagnostics),
+          createFactoryPlugin(this.factory),
           createSubagentPlugin(this.subagents),
           createModernWebGuidancePlugin(),
           createInstalledSkillsPlugin(),
@@ -204,6 +214,44 @@ export class OpenCodeAgent extends DurableObject<Env> {
           ok,
           ...(error ? { error } : {})
         });
+      }
+    },
+    {
+      getState: () => this.factory.getSnapshot(),
+      publish: (payload) => this.factory.publishVersion(payload),
+      activate: (slug, version) => this.factory.activateVersion(slug, version),
+      rollback: (slug) => this.factory.rollbackVersion(slug),
+      diff: async (slug, fromVersion, toVersion) => {
+        await this.factory.diffVersions(slug, fromVersion, toVersion);
+        return await this.factory.getSnapshot();
+      },
+      simulate: async (input) => {
+        if (
+          typeof input.version === "number" &&
+          typeof input.compareWithVersion === "number"
+        ) {
+          await this.factory.compareVersionsAB({
+            slug: input.slug,
+            message: input.message,
+            versionA: input.version,
+            versionB: input.compareWithVersion
+          });
+        } else {
+          await this.factory.simulateTurn({
+            slug: input.slug,
+            message: input.message,
+            ...(typeof input.version === "number" ? { version: input.version } : {})
+          });
+        }
+        return await this.factory.getSnapshot();
+      },
+      runGates: async (slug) => {
+        await this.factory.runGates(slug);
+        return await this.factory.getSnapshot();
+      },
+      exportBundle: async (slug, version) => {
+        await this.factory.exportSignedBundle(slug, version);
+        return await this.factory.getSnapshot();
       }
     }
   );
@@ -325,6 +373,10 @@ export class OpenCodeAgent extends DurableObject<Env> {
     await this.workspace.fs.mkdir("/workspace", { recursive: true });
     this.subagents.setOnChange((tasks) => this.sockets.broadcastSubagentTasks(tasks));
     await this.#getModelRouterState();
+    this.factory.onStateChange((snapshot) => {
+      this.sockets.broadcastFactoryState(snapshot);
+    });
+    await this.factory.getSnapshot();
     await this.sockets.reattach();
   }
 }

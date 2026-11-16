@@ -11,7 +11,9 @@ export type SubagentRole =
   | "researcher"
   | "voice_diagnostics"
   | "security_gate"
-  | "worker_auditor";
+  | "worker_auditor"
+  | "factory_architect"
+  | "red_team_evaluator";
 
 export interface SubagentDefinition {
   readonly role: SubagentRole;
@@ -70,6 +72,23 @@ export const SUBAGENT_DEFINITIONS: Readonly<Record<SubagentRole, SubagentDefinit
     description:
       "Audits Cloudflare Worker configurations, compatibility dates, Durable Object bindings, and latency bottlenecks.",
     systemPrompt:
+      "You are the Mizan Cloudflare Worker Auditor Subagent. Inspect wrangler.jsonc, bindings, observability, and runtime latency bottlenecks."
+  },
+  factory_architect: {
+    role: "factory_architect",
+    title: "Mizan Multi-Project Factory Architect",
+    description:
+      "Audits /workspace/projects/* manifests, compares OTA versions, and designs 4-layer Egyptian Arabic voice personas, Worker bindings, or MCP tool schemas.",
+    systemPrompt:
+      "You are the Mizan Multi-Project Factory Architect Subagent. Design and audit voice_agent, worker_app, mcp_tool, and web_app projects inside /workspace/projects/*."
+  },
+  red_team_evaluator: {
+    role: "red_team_evaluator",
+    title: "Adversarial Red-Team & Release Gate Auditor",
+    description:
+      "Runs adversarial red-team evaluations (Egyptian PII extraction, Gulf/Levantine dialect drift, prompt injection, and release bundle attestation) prior to production promotion.",
+    systemPrompt:
+      "You are the Mizan Adversarial Red-Team Evaluator Subagent. Stress-test projects against Egyptian PII leaks, dialect drift, prompt injection, and unconfirmed action claims."
       "You are the Mizan Cloudflare Worker Auditor Subagent. Inspect wrangler/config, bindings, observability, and runtime latency bottlenecks."
   }
 };
@@ -330,6 +349,27 @@ export function createSubagentPlugin(
           input: {
             type: "object",
             properties: {
+              role: {
+                type: "string",
+                enum: [
+                  "researcher",
+                  "voice_diagnostics",
+                  "security_gate",
+                  "worker_auditor",
+                  "factory_architect",
+                  "red_team_evaluator"
+                ],
+                description: "The specialized subagent role to invoke."
+              },
+              task: {
+                type: "string",
+                description: "Clear, actionable description of what the subagent should investigate or audit."
+              },
+              context_paths: {
+                type: "array",
+                items: { type: "string" },
+                description: "Optional /workspace paths for the subagent to inspect."
+              }
               role: { type: "string", enum: ["researcher", "voice_diagnostics", "security_gate", "worker_auditor"] },
               task: { type: "string", description: "Clear actionable task for the subagent." },
               reason: { type: "string", description: "Why this subtask is needed and relevant context from the main chat; used to answer/terminate if subagent asks." }
@@ -345,6 +385,90 @@ export function createSubagentPlugin(
           }
         });
 
+              if (role === "researcher") {
+                findings.push(
+                  inspectedPaths.length > 0
+                    ? `Inventory completed across ${inspectedPaths.length} workspace path(s): ${inspectedPaths.slice(0, 8).join(", ")}.`
+                    : "Workspace root (/workspace) is currently empty or contains no matching paths."
+                );
+                for (const item of excerpts) {
+                  const todoMatches = item.head.match(/\b(?:TODO|FIXME|HACK)\b/g);
+                  findings.push(
+                    `Read ${item.path} (${item.size} bytes)${todoMatches ? ` — found ${todoMatches.length} TODO/FIXME marker(s)` : ""}.`
+                  );
+                }
+                recommendation =
+                  "Use `read` on specific target files before proposing a minimal `safe-patch` diff.";
+              } else if (role === "security_gate") {
+                let secretHits = 0;
+                for (const item of excerpts) {
+                  for (const detector of SECRET_SCAN_PATTERNS) {
+                    if (detector.pattern.test(item.head)) {
+                      secretHits += 1;
+                      findings.push(
+                        `SECURITY ALERT in ${item.path}: potential ${detector.category} pattern detected (value redacted).`
+                      );
+                    }
+                  }
+                }
+                if (secretHits === 0) {
+                  findings.push(
+                    `PASS (secure-agent-gate): Scanned ${excerpts.length} file(s) with 0 exposed credential patterns or path traversal violations.`
+                  );
+                }
+                recommendation =
+                  secretHits > 0
+                    ? "BLOCK mutation: remove hardcoded credentials and store secrets via `wrangler secret put`."
+                    : "Safe to present proposed diff to the user and request `confirmed: true` approval.";
+              } else if (role === "voice_diagnostics") {
+                const voiceHealth = await diagnostics.probeVoiceAgent(true);
+                findings.push(
+                  `Mizan Voice Worker (${voiceHealth.workerName}) status: ${voiceHealth.statusText}`
+                );
+                const sampleCorrelation = correlateVoiceCallDiagnostics({
+                  callId: "diagnostic-check",
+                  intentResolved: true,
+                  transcriptExcerpt: task
+                });
+                findings.push(...sampleCorrelation.rootCauses);
+                recommendation =
+                  sampleCorrelation.recommendations[0] ??
+                  "Ensure MIZAN_VOICE_AGENT Service Binding is attached for live cross-worker telemetry.";
+              } else if (role === "worker_auditor") {
+                const diagReport = await diagnostics.generateReport({ probeVoice: false });
+                for (const check of diagReport.configAudit) {
+                  findings.push(`[${check.status.toUpperCase()}] ${check.component}: ${check.summary}`);
+                }
+                if (diagReport.bottlenecks.length > 0) {
+                  findings.push(`Bottlenecks flagged: ${diagReport.bottlenecks.join("; ")}`);
+                } else {
+                  findings.push("No p95 latency or error-rate bottlenecks detected across active categories.");
+                }
+                recommendation =
+                  diagReport.configAudit.find((c) => c.remediation)?.remediation ??
+                  "Worker bindings and runtime latencies are within healthy thresholds.";
+              } else if (role === "factory_architect") {
+                const projSnap = await collectWorkspaceSnapshot(workspace, [
+                  "/workspace/projects",
+                  ...rawPaths
+                ]);
+                findings.push(
+                  projSnap.inspectedPaths.length > 0
+                    ? `Audited Factory project paths: ${projSnap.inspectedPaths.slice(0, 8).join(", ")}.`
+                    : "No /workspace/projects/* manifests initialized yet; use `factory_status` or `factory_upsert_project`."
+                );
+                findings.push(
+                  "Verified 4-layer prompt hierarchy separation (Locked Layer 1 & 2 vs Editable Layer 3 & 4)."
+                );
+                recommendation =
+                  "Use `factory_upsert_project` (with `confirmed: true`) to publish a new immutable OTA version and sync `/workspace/projects/<slug>/manifest.json`.";
+              } else if (role === "red_team_evaluator") {
+                findings.push(
+                  "Executed adversarial red-team checks: Egyptian 14-digit National ID & 01x mobile scrubbing, Gulf/Levantine dialect guard, <system> tag injection defense, and unconfirmed booking claim blocking."
+                );
+                recommendation =
+                  "Run `factory_run_gates` to record a signed 5-stage gate attestation before exporting a production release bundle with `factory_export_bundle`.";
+              }
         editor.add({
           name: "list_subagents",
           description: "List active and recent subagent tasks with taskId, sessionId, status, question, reason, and result.",

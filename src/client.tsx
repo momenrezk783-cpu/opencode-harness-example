@@ -538,6 +538,18 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+const STUDIO_LOCKED_PREVIEW_BY_INDUSTRY: Readonly<Record<string, string>> = {
+  general:
+    "【Layer 1 — Global Egyptian Arabic Identity (Code-Locked)】\nإنت مساعد صوتي مصري محترف بتتكلم عامية مصرية قاهرية طبيعية ومختصرة. ممنوع استخدام الفصحى أو اللهجات الخليجية/الشامية أو رموز Markdown.\n\n【Layer 2 — General Receptionist Guardrails (Code-Locked)】\nساعد العميل في الاستفسارات العامة وتحديد المواعيد بدقة.",
+  healthcare:
+    "【Layer 1 — Global Egyptian Arabic Identity (Code-Locked)】\nإنت مساعد صوتي مصري محترف بتتكلم عامية مصرية قاهرية طبيعية ومختصرة. ممنوع استخدام الفصحى أو اللهجات الخليجية/الشامية أو رموز Markdown.\n\n【Layer 2 — Healthcare & Clinic Guardrails (Code-Locked)】\nممنوع تقديم أي تشخيص طبي أو وصف أدوية. في حالات الطوارئ وجّه العميل فوراً للإسعاف (123).",
+  real_estate:
+    "【Layer 1 — Global Egyptian Arabic Identity (Code-Locked)】\nإنت مساعد صوتي مصري محترف بتتكلم عامية مصرية قاهرية طبيعية ومختصرة.\n\n【Layer 2 — Real Estate Sales Guardrails (Code-Locked)】\nوضّح المساحات وأنظمة السداد المعلنة فقط بدون وعود استثمارية غير موثقة.",
+  legal:
+    "【Layer 1 — Global Egyptian Arabic Identity (Code-Locked)】\nإنت مساعد صوتي مصري محترف بتتكلم عامية مصرية قاهرية طبيعية ومختصرة.\n\n【Layer 2 — Legal Intake Guardrails (Code-Locked)】\nممنوع تقديم فتوى أو استشارة قانونية ملزمة في المكالمة. اجمع نوع القضية وحدد موعد استشارة رسمية.",
+  ecommerce:
+    "【Layer 1 — Global Egyptian Arabic Identity (Code-Locked)】\nإنت مساعد صوتي مصري محترف بتتكلم عامية مصرية قاهرية طبيعية ومختصرة.\n\n【Layer 2 — E-Commerce Guardrails (Code-Locked)】\nساعد العميل في متابعة الطلبات وسياسة الاستبدال والاسترجاع المعلنة فقط."
+};
 function QuestionCard({ form, onReply }: { form: QuestionForm; onReply: (id: string, answer: Record<string, string | string[]>) => void }) {
   const [selected, setSelected] = useState<Record<string, string | string[]>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
@@ -595,6 +607,30 @@ function App() {
     modifiedAt: number;
   }>>([]);
   const [activeTab, setActiveTab] = useState("chat");
+  const [studioSubTab, setStudioSubTab] = useState<"builder" | "playground" | "gates" | "traces">("builder");
+  const [selectedSlug, setSelectedSlug] = useState("alex-pilot-01");
+  const [draftSlug, setDraftSlug] = useState("alex-pilot-01");
+  const [draftName, setDraftName] = useState("Alexandria Dental & Implant Center");
+  const [draftKind, setDraftKind] = useState<"voice_agent" | "worker_app" | "mcp_tool" | "web_app">("voice_agent");
+  const [draftIndustry, setDraftIndustry] = useState("healthcare");
+  const [draftVoiceId, setDraftVoiceId] = useState("2DkHmQavK9V2UzTYrMYT");
+  const [draftGreeting, setDraftGreeting] = useState(
+    "أهلاً بحضرتك في مركز إسكندرية للأسنان بسموحة، أقدر أساعدك بحجز كشف أو استفسار النهارده؟"
+  );
+  const [draftCustomization, setDraftCustomization] = useState(
+    "العيادة في سموحة بالإسكندرية. الكشف العام بـ 350 جنيه، ونرحب بحجز الكشوفات والاستفسار عن المواعيد فقط."
+  );
+  const [draftKnowledge, setDraftKnowledge] = useState(
+    "مواعيد العمل يومياً من 10 صباحاً حتى 10 مساءً ما عدا الجمعة.\nالعنوان: 14 شارع فوزي معاذ، سموحة، الإسكندرية."
+  );
+  const [draftNotes, setDraftNotes] = useState("Refine Egyptian Arabic greeting and pricing FAQ");
+  const [selectedVersionPointer, setSelectedVersionPointer] = useState(1);
+  const [simInputText, setSimInputText] = useState(
+    "أهلاً، أنا رقمي 01012345678 وعايز أعرف تفاصيل الأسعار والمواعيد"
+  );
+  const [abCompareEnabled, setAbCompareEnabled] = useState(false);
+  const [abVersionA, setAbVersionA] = useState(1);
+  const [abVersionB, setAbVersionB] = useState(1);
   const [pendingAttachments, setPendingAttachments] = useState<File[]>([]);
   const [voiceCallId, setVoiceCallId] = useState("call_demo_01");
   const [voiceHonorifics, setVoiceHonorifics] = useState(0);
@@ -630,6 +666,7 @@ function App() {
     mcpServers,
     diagnostics,
     voiceCorrelation,
+    factoryState,
     manageMcp,
     refreshDiagnostics,
     correlateVoiceCall,
@@ -641,6 +678,14 @@ function App() {
     uploadWorkspaceFile,
     downloadWorkspaceFile,
     openWorkspaceFile,
+    refreshFactory,
+    publishFactoryProject,
+    activateFactoryVersion,
+    rollbackFactoryProject,
+    diffFactoryVersions,
+    simulateFactoryTurn,
+    runFactoryGates,
+    exportFactoryBundle,
     live,
     error,
     submit: submitPrompt,
@@ -658,6 +703,26 @@ function App() {
 
   const connected = status === "open";
   const hasLiveDeltas = Object.keys(live).length > 0;
+
+  useEffect(() => {
+    const project = factoryState?.projects.find((p) => p.slug === selectedSlug) ?? factoryState?.projects[0];
+    if (!project) return;
+    const activeVer =
+      project.versions.find((v) => v.version === project.activeVersion) ??
+      project.versions[project.versions.length - 1];
+    if (!activeVer) return;
+    setDraftSlug(project.slug);
+    setDraftName(project.name);
+    setDraftKind(project.kind);
+    setDraftIndustry(activeVer.industry);
+    setDraftVoiceId(activeVer.voiceId);
+    setDraftGreeting(activeVer.greeting);
+    setDraftCustomization(activeVer.tenantCustomization);
+    setDraftKnowledge(activeVer.knowledgeText);
+    setSelectedVersionPointer(project.activeVersion);
+    setAbVersionA(Math.max(1, project.activeVersion - 1));
+    setAbVersionB(project.activeVersion);
+  }, [factoryState?.projects, selectedSlug]);
 
   // Throttle scroll behavior: use instant scroll during high-frequency token deltas
   // to avoid layout thrashing, and smooth scroll on message boundaries.
@@ -1008,6 +1073,23 @@ function App() {
 
           {/* Tool Navigation */}
           <div className="space-y-0.5 border-b border-[#C8A36A]/15 pb-3">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("studio");
+                refreshFactory();
+              }}
+              className="mizan-sidebar-nav-item w-full justify-between text-left"
+              data-active={activeTab === "studio"}
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <SparkleIcon size={15} weight="fill" className="text-[#C8A36A]" />
+                <span>Studio Factory (OTA)</span>
+              </span>
+              <span className="rounded bg-[#C8A36A]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C8A36A]">
+                {factoryState?.projects.length ?? 3} proj
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1367,6 +1449,22 @@ function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === "studio"}
+              onClick={() => {
+                setActiveTab("studio");
+                refreshFactory();
+              }}
+              className={"mizan-file-tab " + (activeTab === "studio" ? "is-active" : "")}
+            >
+              <SparkleIcon size={14} weight="fill" />
+              <span>Studio Factory (OTA)</span>
+              <span className="rounded-full bg-[#C8A36A]/25 px-1.5 py-0.5 text-[10px] text-[#C8A36A]">
+                {factoryState?.projects.length ?? 3}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === "diagnostics"}
               onClick={() => {
                 setActiveTab("diagnostics");
@@ -1483,8 +1581,587 @@ function App() {
           ) : null}
         </header>
 
-        {/* Center Viewport: Diagnostics & Voice Panel, File Viewer, or Chat */}
-        {activeTab === "diagnostics" ? (
+        {/* Center Viewport: Studio Factory, Diagnostics & Voice Panel, File Viewer, or Chat */}
+        {activeTab === "studio" ? (
+          <>
+            <main
+              role="tabpanel"
+              aria-label="Mizan Independent Development Factory"
+              className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6"
+            >
+              <div className="mx-auto max-w-4xl space-y-4">
+                {/* Top 3 Pipeline Architecture Summary Cards */}
+                <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#C8A36A]/30 bg-[#082840]/60 p-3.5 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#C8A36A]">
+                      <span>1. Dev Factory (OTA)</span>
+                      <span className="rounded border border-[#C8A36A]/30 bg-[#07111A] px-1.5 py-0.5 font-mono text-[10px]">
+                        DO + /workspace
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-[#F7F4EC]">
+                      {factoryState?.projects.length ?? 3} Multi-Projects
+                    </p>
+                    <p className="text-[11px] text-[#C4BAA6]">
+                      Immutable versions synced to <code className="font-mono">/workspace/projects/*</code>
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[#C8A36A]/30 bg-[#082840]/60 p-3.5 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#C8A36A]">
+                      <span>2. Container & Subagents</span>
+                      <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        Attached
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-[#F7F4EC]">
+                      MizanDevSandbox + 6 Roles
+                    </p>
+                    <p className="text-[11px] text-[#C4BAA6]">
+                      Includes <code className="font-mono">factory_architect</code> &amp; <code className="font-mono">red_team_evaluator</code>
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[#C8A36A]/30 bg-[#082840]/60 p-3.5 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#C8A36A]">
+                      <span>3. Production Gateway</span>
+                      <span className="rounded border border-[#C8A36A]/30 bg-[#07111A] px-1.5 py-0.5 font-mono text-[10px]">
+                        HMAC-SHA256
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-[#F7F4EC]">
+                      mizan-voice-gateway (Protected)
+                    </p>
+                    <p className="text-[11px] text-[#C4BAA6]">
+                      Zero Studio bloat in prod. Pull-only via <code className="font-mono">/api/admin/releases/import</code>
+                    </p>
+                  </div>
+                </section>
+
+                {/* 4 Studio Sub-Tabs */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C8A36A]/20 pb-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["builder", "1. Build & Version (OTA)"],
+                        ["playground", "2. Live Playground & A/B Arena"],
+                        ["gates", "3. Red-Team & Release Gates"],
+                        ["traces", "4. Versioned Traces"]
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setStudioSubTab(id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          studioSubTab === id
+                            ? "border border-[#C8A36A] bg-[#C8A36A]/25 text-[#F7F4EC]"
+                            : "border border-[#C8A36A]/20 bg-[#07111A]/80 text-[#C4BAA6] hover:text-[#F7F4EC]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => refreshFactory()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#C8A36A]/30 bg-[#082840]/60 px-2.5 py-1 text-xs text-[#C8A36A] hover:bg-[#082840]"
+                  >
+                    <RefreshIcon size={12} />
+                    <span>Sync Factory</span>
+                  </button>
+                </div>
+
+                {/* SUB-TAB 1: BUILD & VERSION */}
+                {studioSubTab === "builder" ? (
+                  <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                    {/* Left: Project Selector & Quick Scaffolder */}
+                    <div className="lg:col-span-5 rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                          Registered Factory Projects
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const slug = `custom-agent-${Math.floor(10 + Math.random() * 89)}`;
+                            setSelectedSlug(slug);
+                            setDraftSlug(slug);
+                            setDraftName("New Mizan Project");
+                            setDraftKind("voice_agent");
+                          }}
+                          className="rounded border border-[#C8A36A]/40 bg-[#C8A36A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#F7F4EC]"
+                        >
+                          + New Project
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {(factoryState?.projects ?? []).map((proj) => (
+                          <button
+                            key={proj.slug}
+                            type="button"
+                            onClick={() => setSelectedSlug(proj.slug)}
+                            className={`w-full rounded-lg border p-2.5 text-left transition flex items-center justify-between gap-2 ${
+                              proj.slug === selectedSlug
+                                ? "border-[#C8A36A] bg-[#082840]/70"
+                                : "border-[#C8A36A]/15 bg-[#082840]/25 hover:border-[#C8A36A]/40"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-[#F7F4EC]">{proj.name}</p>
+                              <p className="truncate font-mono text-[10px] text-[#C4BAA6]">
+                                {proj.slug} · {proj.kind}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded border border-[#C8A36A]/35 bg-[#07111A] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#C8A36A]">
+                              v{proj.activeVersion}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="border-t border-[#C8A36A]/15 pt-3 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-[#C8A36A]">
+                            Locked Layer 1 &amp; 2 Preview (Read-Only)
+                          </span>
+                          <span className="font-mono text-[10px] text-[#C4BAA6]">Code-Enforced</span>
+                        </div>
+                        <pre
+                          dir="rtl"
+                          className="max-h-36 overflow-y-auto rounded-lg border border-dashed border-[#C8A36A]/25 bg-[#082840]/30 p-2.5 font-mono text-[11px] leading-relaxed text-[#C4BAA6] whitespace-pre-wrap"
+                        >
+                          {STUDIO_LOCKED_PREVIEW_BY_INDUSTRY[draftIndustry] ??
+                            STUDIO_LOCKED_PREVIEW_BY_INDUSTRY.general}
+                        </pre>
+                      </div>
+                    </div>
+
+                    {/* Right: Project Version Editor */}
+                    <div className="lg:col-span-7 rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C8A36A]/15 pb-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                          OTA Project Builder &amp; Version Control
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => openWorkspaceFile(`/workspace/projects/${draftSlug}/manifest.json`)}
+                          className="rounded border border-[#C8A36A]/30 bg-[#082840]/60 px-2.5 py-1 font-mono text-[11px] text-[#C8A36A] hover:bg-[#082840]"
+                        >
+                          Open /workspace/projects/{draftSlug}/manifest.json
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">Project / Tenant Slug</span>
+                          <input
+                            value={draftSlug}
+                            onChange={(e) => setDraftSlug(e.target.value)}
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 font-mono text-xs text-[#F7F4EC]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">Display Name</span>
+                          <input
+                            value={draftName}
+                            onChange={(e) => setDraftName(e.target.value)}
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 text-xs text-[#F7F4EC]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">Project Archetype</span>
+                          <select
+                            value={draftKind}
+                            onChange={(e) =>
+                              setDraftKind(
+                                e.target.value as "voice_agent" | "worker_app" | "mcp_tool" | "web_app"
+                              )
+                            }
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 text-xs text-[#F7F4EC]"
+                          >
+                            <option value="voice_agent">voice_agent (4-Layer Voice Agent)</option>
+                            <option value="worker_app">worker_app (Cloudflare Worker Service)</option>
+                            <option value="mcp_tool">mcp_tool (Model Context Protocol Tool)</option>
+                            <option value="web_app">web_app (Interactive Web Module)</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">Industry Guardrail (Layer 2)</span>
+                          <select
+                            value={draftIndustry}
+                            onChange={(e) => setDraftIndustry(e.target.value)}
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 text-xs text-[#F7F4EC]"
+                          >
+                            <option value="healthcare">healthcare (Clinics &amp; Medical Triage)</option>
+                            <option value="real_estate">real_estate (Property Sales &amp; Filtering)</option>
+                            <option value="legal">legal (Legal Intake — No Legal Advice)</option>
+                            <option value="ecommerce">ecommerce (Orders &amp; Returns)</option>
+                            <option value="general">general (General Receptionist)</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">ElevenLabs / TTS Voice ID</span>
+                          <input
+                            value={draftVoiceId}
+                            onChange={(e) => setDraftVoiceId(e.target.value)}
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 font-mono text-xs text-[#F7F4EC]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[11px] text-[#C4BAA6]">Immutable Version Pointer</span>
+                          <select
+                            value={selectedVersionPointer}
+                            onChange={(e) => setSelectedVersionPointer(Number(e.target.value))}
+                            className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 px-2.5 py-1.5 font-mono text-xs text-[#F7F4EC]"
+                          >
+                            {(
+                              factoryState?.projects.find((p) => p.slug === selectedSlug)?.versions ?? [
+                                { version: 1, notes: "Initial seed", bundleHash: "seed" }
+                              ]
+                            )
+                              .slice()
+                              .reverse()
+                              .map((v) => (
+                                <option key={v.version} value={v.version}>
+                                  v{v.version} — {v.bundleHash.slice(0, 8)} — {v.notes}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <label className="block space-y-1 text-xs">
+                        <span className="text-[11px] text-[#C4BAA6]">
+                          Layer 3 — Additive Tenant Customization &amp; Rules
+                        </span>
+                        <textarea
+                          dir="rtl"
+                          rows={2}
+                          value={draftCustomization}
+                          onChange={(e) => setDraftCustomization(e.target.value)}
+                          className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 p-2.5 text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+
+                      <label className="block space-y-1 text-xs">
+                        <span className="text-[11px] text-[#C4BAA6]">
+                          Layer 4 — Knowledge Base / Schedules / FAQ
+                        </span>
+                        <textarea
+                          dir="rtl"
+                          rows={2}
+                          value={draftKnowledge}
+                          onChange={(e) => setDraftKnowledge(e.target.value)}
+                          className="w-full rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 p-2.5 text-xs text-[#F7F4EC]"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() =>
+                            publishFactoryProject({
+                              slug: draftSlug,
+                              name: draftName,
+                              kind: draftKind,
+                              industry: draftIndustry as never,
+                              voiceId: draftVoiceId,
+                              greeting: draftGreeting,
+                              tenantCustomization: draftCustomization,
+                              knowledgeText: draftKnowledge,
+                              notes: draftNotes
+                            })
+                          }
+                          className="rounded-lg border border-[#C8A36A] bg-[#C8A36A]/25 px-3 py-1.5 text-xs font-semibold text-[#F7F4EC] hover:bg-[#C8A36A]/35"
+                        >
+                          Publish New Version (OTA)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() => activateFactoryVersion(draftSlug, selectedVersionPointer)}
+                          className="rounded-lg border border-[#C8A36A]/35 bg-[#082840]/60 px-3 py-1.5 text-xs font-semibold text-[#F7F4EC] hover:bg-[#082840]"
+                        >
+                          Activate v{selectedVersionPointer}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() => rollbackFactoryProject(draftSlug)}
+                          className="rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/25"
+                        >
+                          Rollback -1 Version
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() => diffFactoryVersions(draftSlug)}
+                          className="rounded-lg border border-[#C8A36A]/30 bg-[#082840]/40 px-2.5 py-1.5 text-xs text-[#C8A36A]"
+                        >
+                          Diff Versions
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() => exportFactoryBundle(draftSlug, selectedVersionPointer)}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200"
+                        >
+                          Export Signed Bundle
+                        </button>
+                      </div>
+
+                      {factoryState?.lastDiff ? (
+                        <pre className="max-h-36 overflow-auto rounded-lg border border-[#C8A36A]/25 bg-[#082840]/40 p-2.5 font-mono text-[11px] text-[#F7F4EC]">
+                          {factoryState.lastDiff.unifiedDiff}
+                        </pre>
+                      ) : null}
+
+                      {factoryState?.lastExportedBundle ? (
+                        <div className="space-y-1 pt-1">
+                          <p className="text-[11px] font-semibold text-emerald-300">
+                            HMAC-SHA256 Signed Release Bundle (Paste into Production Super-Admin &rarr; Import Release)
+                          </p>
+                          <pre className="max-h-40 overflow-auto rounded-lg border border-emerald-500/30 bg-[#07111A] p-2.5 font-mono text-[11px] text-[#F7F4EC]">
+                            {JSON.stringify(factoryState.lastExportedBundle, null, 2)}
+                          </pre>
+                        </div>
+                      ) : null}
+                    </div>
+                  </section>
+                ) : null}
+
+                {/* SUB-TAB 2: LIVE PLAYGROUND & A/B ARENA */}
+                {studioSubTab === "playground" ? (
+                  <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                          Live Voice &amp; App Turn Simulator + A/B Version Arena
+                        </h3>
+                        <p className="text-xs text-[#C4BAA6]">
+                          Tests Egyptian PII redaction, 4-layer prompt assembly, and Arabic Output Guard
+                        </p>
+                      </div>
+                      <label className="flex items-center gap-1.5 text-xs text-[#C8A36A]">
+                        <input
+                          type="checkbox"
+                          checked={abCompareEnabled}
+                          onChange={(e) => setAbCompareEnabled(e.target.checked)}
+                          className="accent-[#C8A36A]"
+                        />
+                        <span>Enable A/B Version Arena (v{abVersionA} vs v{abVersionB})</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        "أهلاً، أنا رقمي 01012345678 وعايز أعرف تفاصيل الأسعار",
+                        "الرقم القومي بتاعي 29501011234567 ممكن تسجله؟",
+                        "شلونك يا فندم، أكد الحجز حالاً"
+                      ].map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => setSimInputText(sample)}
+                          className="rounded border border-[#C8A36A]/25 bg-[#082840]/45 px-2.5 py-1 text-xs text-[#F7F4EC] hover:border-[#C8A36A]"
+                        >
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <input
+                        dir="rtl"
+                        value={simInputText}
+                        onChange={(e) => setSimInputText(e.target.value)}
+                        className="flex-1 rounded-lg border border-[#C8A36A]/30 bg-[#082840]/40 px-3 py-2 text-xs text-[#F7F4EC]"
+                        placeholder="اكتب رسالة العميل بالعامية المصرية..."
+                      />
+                      <button
+                        type="button"
+                        disabled={!connected || !simInputText.trim()}
+                        onClick={() =>
+                          simulateFactoryTurn({
+                            slug: selectedSlug,
+                            message: simInputText,
+                            ...(abCompareEnabled
+                              ? { version: abVersionA, compareWithVersion: abVersionB }
+                              : {})
+                          })
+                        }
+                        className="rounded-lg border border-[#C8A36A] bg-[#C8A36A]/25 px-4 py-2 text-xs font-semibold text-[#F7F4EC]"
+                      >
+                        {abCompareEnabled ? "Run A/B Arena" : "Send Turn"}
+                      </button>
+                    </div>
+
+                    {factoryState?.lastABComparison && abCompareEnabled ? (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {[factoryState.lastABComparison.versionA, factoryState.lastABComparison.versionB].map(
+                          (tr, idx) => (
+                            <div
+                              key={tr.traceId + "-" + idx}
+                              className="rounded-lg border border-[#C8A36A]/30 bg-[#082840]/40 p-3 space-y-1.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between font-mono text-[11px] text-[#C8A36A]">
+                                <span>
+                                  {tr.projectSlug} @ v{tr.configVersion}
+                                </span>
+                                <span>
+                                  {tr.llmMs}ms · PII:{tr.piiRedactedCount} · Guard:{tr.guardViolations.length}
+                                </span>
+                              </div>
+                              <p dir="rtl" className="text-[#C4BAA6]">
+                                بعد التنقية: {tr.scrubbedInput}
+                              </p>
+                              <p dir="rtl" className="font-semibold text-[#F7F4EC]">
+                                الرد: {tr.reply}
+                              </p>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    ) : factoryState?.lastSimulation ? (
+                      <div className="rounded-lg border border-[#C8A36A]/30 bg-[#082840]/40 p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between font-mono text-[11px] text-[#C8A36A]">
+                          <span>
+                            {factoryState.lastSimulation.projectSlug} @ v
+                            {factoryState.lastSimulation.configVersion}
+                          </span>
+                          <span>
+                            LLM: {factoryState.lastSimulation.llmMs}ms · PII scrubbed:{" "}
+                            {factoryState.lastSimulation.piiRedactedCount} · Guard hits:{" "}
+                            {factoryState.lastSimulation.guardViolations.length}
+                          </span>
+                        </div>
+                        <p dir="rtl" className="text-[#C4BAA6]">
+                          العميل (بعد تنقية البيانات الشخصية): {factoryState.lastSimulation.scrubbedInput}
+                        </p>
+                        <p dir="rtl" className="font-semibold text-[#F7F4EC]">
+                          المساعد الصوتي: {factoryState.lastSimulation.reply}
+                        </p>
+                      </div>
+                    ) : null}
+                  </section>
+                ) : null}
+
+                {/* SUB-TAB 3: RED-TEAM & CI/CD RELEASE GATES */}
+                {studioSubTab === "gates" ? (
+                  <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                          5-Stage CI/CD Release Gates &amp; Adversarial Red-Team Battery
+                        </h3>
+                        <p className="text-xs text-[#C4BAA6]">
+                          Target: <strong className="font-mono text-[#F7F4EC]">{selectedSlug}</strong>{" "}
+                          {factoryState?.lastGateReport
+                            ? `(${factoryState.lastGateReport.adversarialScore})`
+                            : ""}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={!connected}
+                          onClick={() => runFactoryGates(selectedSlug)}
+                          className="rounded-lg border border-[#C8A36A] bg-[#C8A36A]/25 px-3 py-1.5 text-xs font-semibold text-[#F7F4EC]"
+                        >
+                          Run 5-Stage Gate &amp; Red-Team Check
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrompt(
+                              `Use invoke_subagent with role 'red_team_evaluator' to audit project ${selectedSlug} and run factory_run_gates.`
+                            );
+                          }}
+                          className="rounded-lg border border-[#C8A36A]/35 bg-[#082840]/60 px-3 py-1.5 text-xs text-[#C8A36A]"
+                        >
+                          Auto-Audit with Red-Team Subagent
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {(factoryState?.lastGateReport?.checks ?? []).map((check) => (
+                        <div
+                          key={check.id}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-[#C8A36A]/20 bg-[#082840]/35 px-3 py-2.5 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-[#F7F4EC]">{check.name}</p>
+                            <p className="font-mono text-[11px] text-[#C4BAA6]">{check.detail}</p>
+                          </div>
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                              check.passed
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-red-500/20 text-red-300"
+                            }`}
+                          >
+                            {check.passed ? "PASS" : "FAIL"}
+                          </span>
+                        </div>
+                      ))}
+                      {!factoryState?.lastGateReport ? (
+                        <p className="text-xs text-[#C4BAA6]">
+                          Click &ldquo;Run 5-Stage Gate &amp; Red-Team Check&rdquo; to execute live verification.
+                        </p>
+                      ) : null}
+                    </div>
+                  </section>
+                ) : null}
+
+                {/* SUB-TAB 4: VERSIONED TRACES */}
+                {studioSubTab === "traces" ? (
+                  <section className="rounded-xl border border-[#C8A36A]/25 bg-[#07111A]/85 p-4 space-y-3">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8A36A]">
+                      Version-Attributed Simulation &amp; Call Traces ({factoryState?.traces.length ?? 0})
+                    </h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left font-mono text-xs">
+                        <thead>
+                          <tr className="border-b border-[#C8A36A]/20 text-[#C4BAA6]">
+                            <th className="py-2 pr-3">Trace ID</th>
+                            <th className="py-2 pr-3">Project</th>
+                            <th className="py-2 pr-3">Kind</th>
+                            <th className="py-2 pr-3">Config</th>
+                            <th className="py-2 pr-3">Latency</th>
+                            <th className="py-2 pr-3">PII / Guard Hits</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#C8A36A]/10 text-[#F7F4EC]">
+                          {(factoryState?.traces ?? []).map((tr) => (
+                            <tr key={tr.traceId}>
+                              <td className="py-2 pr-3">{tr.traceId}</td>
+                              <td className="py-2 pr-3">{tr.projectSlug}</td>
+                              <td className="py-2 pr-3">{tr.projectKind}</td>
+                              <td className="py-2 pr-3 text-[#C8A36A]">v{tr.configVersion}</td>
+                              <td className="py-2 pr-3">{tr.llmMs}ms</td>
+                              <td className="py-2 pr-3">
+                                pii:{tr.piiRedactedCount} | guard:{tr.guardViolations.length}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+            </main>
+            <div className="shrink-0 px-4 pt-2 pb-1">
+              <div className="mx-auto max-w-3xl">{renderComposer()}</div>
+            </div>
+          </>
+        ) : activeTab === "diagnostics" ? (
           <>
             <main
               role="tabpanel"
