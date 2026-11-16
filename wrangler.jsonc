@@ -13,11 +13,16 @@
     "run_worker_first": ["/agents/*", "/api/*", "/sandbox/*"]
   },
   "containers": [
-    {
-      "class_name": "MizanDevSandbox",
-      "image": "./mizan-linux-sandbox/Dockerfile",
-      "max_instances": 10
+  {
+    "class_name": "MizanDevSandbox",
+    "scheduling_policy": "durable_object",
+    "images": {
+      "base": {
+        "dockerfile": "./mizan-linux-sandbox/Dockerfile"
+      }
     }
+  }
+]
   ],
   "durable_objects": {
     "bindings": [
