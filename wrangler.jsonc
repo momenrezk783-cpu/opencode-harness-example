@@ -20,9 +20,6 @@
       "base": {
         "dockerfile": "./mizan-linux-sandbox/Dockerfile"
       }
-    }
-  }
-]
   ],
   "durable_objects": {
     "bindings": [
