@@ -36,9 +36,8 @@ import {
   createDiagnosticsPlugin,
   MizanDiagnosticsEngine
 } from "./diagnostics";
-import { createSubagentPlugin, SUBAGENT_DEFINITIONS } from "./subagents";
 import { createFactoryPlugin, MizanFactoryEngine } from "./factory";
-import { createSubagentPlugin, SubagentTaskManager, SUBAGENT_DEFINITIONS } from "./subagents";
+import { createSubagentPlugin, SubagentTaskManager } from "./subagents";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -107,7 +106,6 @@ export class OpenCodeAgent extends DurableObject<Env> {
             getLearnings: async () =>
               (await this.ctx.storage.get<CodingLearning[]>(ADAPTIVE_LEARNINGS_STORAGE_KEY)) ?? []
           }),
-          createSubagentPlugin(this.workspace, this.diagnostics),
           createFactoryPlugin(this.factory),
           createSubagentPlugin(this.subagents),
           createModernWebGuidancePlugin(),

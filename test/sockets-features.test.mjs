@@ -1,6 +1,20 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';
-const bundle=await build({entryPoints:['src/sockets.ts'],bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'agent-stub',setup(b){b.onResolve({filter:/^agents\/harness\/opencode$/},()=>({path:'stub',namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export const ROOT_SESSION="ses_root";',loader:'js'}))}}]});
-const {OpenCodeSessionSockets}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {stripTypeScriptTypes} from 'node:module';
+function loadTsModule(relPath, cache = new Map()) {
+  const fullPath = path.resolve(relPath);
+  if (cache.has(fullPath)) return cache.get(fullPath);
+  let code = fs.readFileSync(fullPath, 'utf8');
+  code = stripTypeScriptTypes(code, { mode: 'transform', sourceUrl: fullPath });
+  code = code.replace(/from\s+["']agents\/harness\/opencode["']/g, 'from "data:text/javascript,export const ROOT_SESSION=%22ses_root%22;"');
+  code = code.replace(/from\s+["'](\.[^"']+)["']/g, (_, spec) => {
+    const depFile = spec.endsWith('.js') || spec.endsWith('.ts') ? spec : `${spec}.ts`;
+    const depUrl = loadTsModule(path.resolve(path.dirname(fullPath), depFile), cache);
+    return `from "${depUrl}"`;
+  });
+  const url = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+  cache.set(fullPath, url);
+  return url;
+}
+const {OpenCodeSessionSockets}=await import(loadTsModule('src/sockets.ts'));
 test('socket handles questions, approvals, transfers and compaction in the active session',async()=>{
  const sent=[], replies=[], data=Uint8Array.from([0,255,3]);let question={id:'q1',sessionID:'ses_one',title:'Question',metadata:{kind:'question'},fields:[{key:'q0',type:'string',custom:true}],state:{status:'pending'}};
  const permission={id:'p1',sessionID:'ses_one',action:'edit',resources:['/workspace/x']};let compact=false;

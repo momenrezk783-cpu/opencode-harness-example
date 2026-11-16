@@ -72,6 +72,8 @@ export interface SessionFactoryBridge {
   }): Promise<FactoryStateSnapshot>;
   runGates(slug?: string): Promise<FactoryStateSnapshot>;
   exportBundle(slug: string, version?: number): Promise<FactoryStateSnapshot>;
+}
+
 export interface SessionSubagentBridge {
   list(): readonly import("./protocol").SubagentTaskView[];
   reply(taskId: string, reply: string, terminate?: boolean): Promise<import("./protocol").SubagentTaskView>;
@@ -226,7 +228,7 @@ export class OpenCodeSessionSockets {
     getWebSockets: (tag?: string) => WebSocket[],
     modelRouter?: SessionModelRouterBridge,
     mcp?: SessionMcpBridge,
-    subagents?: SessionSubagentBridge,
+    subagentsOrWorkspace?: SessionSubagentBridge | SessionWorkspaceBridge,
     workspace?: SessionWorkspaceBridge,
     diagnostics?: SessionDiagnosticsBridge,
     factory?: SessionFactoryBridge
@@ -235,8 +237,16 @@ export class OpenCodeSessionSockets {
     this.#getWebSockets = getWebSockets;
     this.#modelRouter = modelRouter;
     this.#mcp = mcp;
-    this.#subagents = subagents;
-    this.#workspace = workspace;
+    if (
+      subagentsOrWorkspace &&
+      ("read" in subagentsOrWorkspace || "uploadDirect" in subagentsOrWorkspace) &&
+      !workspace
+    ) {
+      this.#workspace = subagentsOrWorkspace as SessionWorkspaceBridge;
+    } else {
+      this.#subagents = subagentsOrWorkspace as SessionSubagentBridge | undefined;
+      this.#workspace = workspace;
+    }
     this.#diagnostics = diagnostics;
     this.#factory = factory;
   }
@@ -302,20 +312,13 @@ export class OpenCodeSessionSockets {
           console.warn("Initial MCP state load failed on connect", error);
         }
       }
-    }
-    if (this.#factory) {
-      try {
-        send(connection, { type: "factory_state", state: await this.#factory.getState() });
-      } catch (error) {
-        console.warn("Initial factory state load failed on connect", error);
+      if (this.#factory) {
+        try {
+          send(connection, { type: "factory_state", state: await this.#factory.getState() });
+        } catch (error) {
+          console.warn("Initial factory state load failed on connect", error);
+        }
       }
-    }
-    if (this.#workspace) {
-      try {
-        const path = "/workspace";
-        send(connection, { type: "workspace_files", path, entries: await this.#workspace.list(path) });
-      } catch (error) {
-        console.warn("Initial workspace file list failed on connect", error);
       if (this.#workspace) {
         try {
           const path = "/workspace";
