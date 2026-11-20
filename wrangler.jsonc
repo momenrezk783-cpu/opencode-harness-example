@@ -17,7 +17,7 @@
     "class_name": "MizanDevSandbox",
     "scheduling_policy": "durable_object",
     "images": {
-      "base": {
+      "workspace": {
         "dockerfile": "./mizan-linux-sandbox/Dockerfile"
       }
     }
