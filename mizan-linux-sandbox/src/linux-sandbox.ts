@@ -12,7 +12,14 @@ import {
 } from "./linux-sandbox-safety.js";
 
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000;
-const MAX_OUTPUT_CHARS = 16_000;
+const SESSION_CLEANUP_AFTER_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+const SandboxedMicroVMError = {
+  NOT_RUNNING: "MicroVMContainerNotRunningError",
+  NOT_CONFIGURED: "MicroVMContainerNotConfiguredError",
+  EXEC_FAILED: "MicroVMContainerExecFailedError",
+  UNHEALTHY: "MicroVMContainerUnhealthyError"
+};
 
 export type WorkspaceFile = { path: string; content: string };
 
@@ -39,10 +46,11 @@ export class MizanDevSandbox extends DurableObject<Env> {
   readonly #container: NonNullable<DurableObjectState["container"]>;
   readonly #files: Files;
   #queue: Promise<void> = Promise.resolve();
+  #lastActivityTimestamp: number = Date.now();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    if (!ctx.container) throw new Error("Mizan Linux container is not configured.");
+    if (!ctx.container) throw new Error(SandboxedMicroVMError.NOT_CONFIGURED);
     this.#container = ctx.container;
     this.#files = new Files(ctx.container);
 
@@ -54,32 +62,63 @@ export class MizanDevSandbox extends DurableObject<Env> {
     }
   }
 
-  private async ensureRunning(): Promise<void> {
+  private throwUnhealthyError(message: string): never {
+    throw new Error(`${SandboxedMicroVMError.UNHEALTHY}: ${message}`);
+  }
+
+  private checkContainerHealth(): void {
     if (!this.#container.running) {
-      this.#container.start({
+      this.throwUnhealthyError("Container is not running");
+    }
+  }
+
+  private async ensureRunning(): Promise<void> {
+    this.checkContainerHealth();
+    
+    const healthCheck = await this.#container.exec([
+      "/bin/sh", "-lc", "test -f /proc/self/status && test $(cat /proc/self/status | grep State) != '*Z*' 2>/dev/null || exit 0"
+    ]);
+    
+    if (healthCheck.exitCode !== 0) {
+      await this.#container.start({
         image: this.#container.images.workspace,
         instance: "basic",
-        // Outbound internet is enabled inside the isolated microVM so git clone,
-        // npm, npx, and curl work without hanging. Worker secrets are never passed
-        // into the container and shouldSyncWorkspacePath strips all secret files.
         enableInternet: true
       });
     }
+
     await this.#container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-    // exec() waits for the container to become ready; Files requires it to be running.
+    
     const ready = await this.#container.exec(["/bin/mkdir", "-p", "/workspace"]);
     const result = await ready.output();
-    if (result.exitCode !== 0) throw new Error("Could not prepare the Linux workspace directory.");
+    if (result.exitCode !== 0) {
+      this.throwUnhealthyError("Could not prepare the Linux workspace directory");
+    }
+  }
+
+  private markActivity(): void {
+    this.#lastActivityTimestamp = Date.now();
+  }
+
+  private async cleanupOldSessions(): Promise<void> {
+    const age = Date.now() - this.#lastActivityTimestamp;
+    if (age > SESSION_CLEANUP_AFTER_MS) {
+      console.warn(`[MizanDevSandbox] Cleaning up idle session (age: ${Math.floor(age / 1000 / 60)} minutes)`);
+      await this.#setInactivityTimeout(0); 
+    }
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
     const previous = this.#queue;
     let release!: () => void;
-    this.#queue = new Promise<void>((resolve) => { release = resolve; });
+    this.#queue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await previous;
     try {
       return await operation();
     } finally {
+      this.markActivity();
       release();
     }
   }
@@ -123,7 +162,6 @@ export class MizanDevSandbox extends DurableObject<Env> {
           files.push({ path, content });
           totalBytes += bytes.byteLength;
         } catch {
-          // Ignore binary files, unreadable entries, and files that changed during the walk.
           skippedFiles++;
         }
       }
@@ -139,8 +177,9 @@ export class MizanDevSandbox extends DurableObject<Env> {
     skippedFiles: number;
   }> {
     return this.withLock(async () => {
-      const incomingFiles = validateWorkspaceFiles(incomingFilesValue ?? []);
       await this.ensureRunning();
+      await this.cleanupOldSessions();
+      const incomingFiles = validateWorkspaceFiles(incomingFilesValue ?? []);
       if (incomingFiles.length > 0) {
         await this.writeWorkspace(incomingFiles);
       }
@@ -163,20 +202,27 @@ export class MizanDevSandbox extends DurableObject<Env> {
     syncedFiles: number;
     skippedFiles: number;
     files: string[];
+    ageMinutes: number;
+    lastActivity: string;
   }> {
     return this.withLock(async () => {
       await this.ensureRunning();
+      this.cleanupOldSessions();
+      
       const proc = await this.#container.exec(
         [
           "/bin/bash",
           "-lc",
-          "echo \"node: $(node -v 2>/dev/null || echo n/a), npm: $(npm -v 2>/dev/null || echo n/a), git: $(git --version 2>/dev/null || echo n/a), python3: $(python3 --version 2>/dev/null || echo n/a)\""
+          "echo -e \\"node: $(node -v 2>/dev/null || echo n/a)\\nnpm: $(npm -v 2>/dev/null || echo n/a)\\ngit: $(git --version 2>/dev/null || echo n/a)\\npython3: $(python3 --version 2>/dev/null || echo n/a)\\""
         ],
         { cwd: "/workspace" }
       );
       const out = await proc.output();
       const versions = new TextDecoder().decode(out.stdout).trim();
       const synced = await this.readWorkspace();
+      
+      const ageMinutes = Math.floor((Date.now() - this.#lastActivityTimestamp) / 1000 / 60);
+
       return {
         running: true,
         cwd: "/workspace",
@@ -186,7 +232,9 @@ export class MizanDevSandbox extends DurableObject<Env> {
         versions,
         syncedFiles: synced.files.length,
         skippedFiles: synced.skippedFiles,
-        files: synced.files.map((f) => f.path)
+        files: synced.files.map((f) => f.path),
+        ageMinutes: ageMinutes || 0,
+        lastActivity: new Date(this.#lastActivityTimestamp).toISOString()
       };
     });
   }
@@ -197,6 +245,7 @@ export class MizanDevSandbox extends DurableObject<Env> {
     optionsValue?: unknown
   ): Promise<SandboxRunResult> {
     return this.withLock(async () => {
+      this.markActivity();
       const command = validateLinuxCommand(commandValue);
       const incomingFiles = validateWorkspaceFiles(incomingFilesValue ?? []);
       const rawOpts =
@@ -245,54 +294,58 @@ export class MizanDevSandbox extends DurableObject<Env> {
             "exit \"$status\""
           ].join("\n");
 
-      const process = await this.#container.exec(
-        [
-          "/usr/bin/timeout",
-          "-k",
-          "3s",
-          timeoutSeconds + "s",
-          "/bin/bash",
-          "-lc",
-          wrapper,
-          "mizan-linux-wrapper",
-          command,
-          stdoutPath,
-          stderrPath
-        ],
-        { cwd }
-      );
-      const output = await process.output();
-      const decoder = new TextDecoder();
-      const stdout = decoder.decode(output.stdout);
-      let stderr = decoder.decode(output.stderr);
-      const timedOut = output.exitCode === 124;
-      if (timedOut) {
-        const hint = `[MizanDevSandbox] Command timed out after ${timeoutSeconds}s (exitCode 124). Pass a higher timeoutSeconds (up to 120) for slow clone/install operations, or set background: true for long-running servers/daemons.`;
-        stderr = stderr ? `${stderr.trimEnd()}\n${hint}` : hint;
+      try {
+        const process = await this.#container.exec(
+          [
+            "/usr/bin/timeout",
+            "-k",
+            "3s",
+            timeoutSeconds + "s",
+            "/bin/bash",
+            "-lc",
+            wrapper,
+            "mizan-linux-wrapper",
+            command,
+            stdoutPath,
+            stderrPath
+          ],
+          { cwd }
+        );
+        const output = await process.output();
+        const decoder = new TextDecoder();
+        const stdout = decoder.decode(output.stdout);
+        let stderr = decoder.decode(output.stderr);
+        const timedOut = output.exitCode === 124;
+        
+        if (timedOut) {
+          const hint = `[MizanDevSandbox] Command timed out after ${timeoutSeconds}s (exitCode 124). Pass a higher timeoutSeconds (up to 120) for slow clone/install operations, or set background: true for long-running servers/daemons.`;
+          stderr = stderr ? `${stderr.trimEnd()}\n${hint}` : hint;
+        }
+
+        const synced = await this.readWorkspace();
+        const status: SandboxRunResult["status"] = background
+          ? "background_started"
+          : timedOut
+            ? "timed_out"
+            : output.exitCode === 0
+              ? "ok"
+              : "non_zero_exit";
+
+        return {
+          status,
+          exitCode: output.exitCode,
+          timedOut,
+          timeoutSeconds,
+          cwd,
+          stdout: stdout.slice(0, MAX_OUTPUT_CHARS),
+          stderr: stderr.slice(0, MAX_OUTPUT_CHARS),
+          files: synced.files,
+          syncedFiles: synced.files.length,
+          skippedFiles: synced.skippedFiles
+        };
+      } catch (error) {
+        throw new Error(`${SandboxedMicroVMError.EXEC_FAILED}: ${error instanceof Error ? error.message : String(error)}`);
       }
-
-      // Persist text-file changes back into the existing Durable Object workspace.
-      const synced = await this.readWorkspace();
-      const status: SandboxRunResult["status"] = background
-        ? "background_started"
-        : timedOut
-          ? "timed_out"
-          : output.exitCode === 0
-            ? "ok"
-            : "non_zero_exit";
-
-      return {
-        status,
-        exitCode: output.exitCode,
-        timedOut,
-        timeoutSeconds,
-        cwd,
-        stdout: stdout.slice(0, MAX_OUTPUT_CHARS),
-        stderr: stderr.slice(0, MAX_OUTPUT_CHARS),
-        files: synced.files,
-        syncedFiles: synced.files.length,
-        skippedFiles: synced.skippedFiles
-      };
     });
   }
 }

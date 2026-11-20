@@ -42,6 +42,7 @@ import {
   SUBAGENT_DEFINITIONS,
   SubagentTaskManager
 } from "./subagents";
+import { createPonytailPlugin } from "./ponytail-plugin";
 
 /** A playable OpenCode instance backed by one Durable Object. */
 export class OpenCodeAgent extends DurableObject<Env> {
@@ -124,7 +125,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
                 )
               ]
             : []),
-          createMizanMcpPlugin(this.mcp)
+          createMizanMcpPlugin(this.mcp),
+          createPonytailPlugin() // NEW: Ponytail integration for session tracking
         ]
       }),
     // Low effort: with more, the model sometimes writes its whole answer
@@ -184,8 +186,8 @@ export class OpenCodeAgent extends DurableObject<Env> {
       upload: async (name, bytes) => {
         const safeName = name
           .normalize("NFKC")
-          .replace(/[^\p{L}\p{N}._-]+/gu, "-")
-          .replace(/^\.+/, "")
+          .replace(/[^\\p{L}\\p{N}._-]+/gu, "-")
+          .replace(/^\./, "")
           .slice(0, 96) || "attachment";
         await this.workspace.fs.mkdir("/workspace/uploads", { recursive: true });
         const path = `/workspace/uploads/${crypto.randomUUID()}-${safeName}`;
@@ -299,7 +301,6 @@ export class OpenCodeAgent extends DurableObject<Env> {
     };
   }
 
-  /** MCP bridge RPCs: these operate on the same Workspace and OpenCodeHarness as the hosted agent. */
   async mcpListSessions(): Promise<unknown> {
     return await this.harness.sessions.list();
   }
@@ -492,64 +493,6 @@ export default {
             { status: 401 }
           );
         }
-      }
-
-      if (url.pathname === "/api/mcp/diagnostics" && (request.method === "GET" || request.method === "POST")) {
-        if (requiredToken && !isAuthorizedRequest(request, requiredToken)) {
-          return Response.json({ error: "Unauthorized" }, { status: 401 });
-        }
-        const configAudit = auditConfigConflicts(env);
-        return Response.json({
-          jsonrpc: "2.0",
-          server: "mizan-opencode-diagnostics-mcp",
-          version: "1.0.0",
-          capabilities: {
-            tools: ["mizan_run_diagnostics", "mizan_voice_diagnostics", "invoke_subagent", "mcp_probe_server"],
-            subagents: Object.keys(SUBAGENT_DEFINITIONS)
-          },
-          configAudit
-        });
-      }
-
-      if (url.pathname === "/sandbox/run" && request.method === "POST") {
-        if (requiredToken && !isAuthorizedRequest(request, requiredToken)) {
-          return Response.json({ error: "Unauthorized" }, { status: 401 });
-        }
-
-        const body = (await request.json().catch(() => ({}))) as {
-          command?: string;
-          sandboxId?: string;
-          confirmed?: boolean;
-          cwd?: string;
-          timeoutSeconds?: number;
-          background?: boolean;
-          files?: { path: string; content: string }[];
-        };
-        if (body.confirmed !== true) {
-          return Response.json({ error: "Safe Frame confirmation required" }, { status: 403 });
-        }
-        if (
-          typeof body.sandboxId !== "string" ||
-          !/^[A-Za-z0-9._:-]{1,128}$/.test(body.sandboxId)
-        ) {
-          return Response.json({ error: "Invalid sandboxId" }, { status: 400 });
-        }
-        if (typeof body.command !== "string" || !body.command.trim()) {
-          return Response.json({ error: "Missing command" }, { status: 400 });
-        }
-        if (body.files !== undefined && !Array.isArray(body.files)) {
-          return Response.json({ error: "Invalid files" }, { status: 400 });
-        }
-
-        const stub = env.MIZAN_DEV_SANDBOX.get(
-          env.MIZAN_DEV_SANDBOX.idFromName("route:" + body.sandboxId)
-        );
-        const result = await stub.runCommand(body.command, body.files ?? [], {
-          cwd: body.cwd,
-          timeoutSeconds: body.timeoutSeconds,
-          background: body.background
-        });
-        return Response.json(result);
       }
 
       return (

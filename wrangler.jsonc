@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "opencode-harness-example",
-  "account_id": "1070f42f50aba614a00c682d2957befe",
+  "account_id": "{{CLOUDFLARE_ACCOUNT_ID}}",
   "main": "src/server.ts",
   "compatibility_date": "2026-11-03",
   "compatibility_flags": ["nodejs_compat"],
