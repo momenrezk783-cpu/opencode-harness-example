@@ -104,7 +104,7 @@ export class MizanDevSandbox extends DurableObject<Env> {
     const age = Date.now() - this.#lastActivityTimestamp;
     if (age > SESSION_CLEANUP_AFTER_MS) {
       console.warn(`[MizanDevSandbox] Cleaning up idle session (age: ${Math.floor(age / 1000 / 60)} minutes)`);
-      await this.#setInactivityTimeout(0); 
+      await this.#container.setInactivityTimeout(0); 
     }
   }
 
@@ -213,7 +213,7 @@ export class MizanDevSandbox extends DurableObject<Env> {
         [
           "/bin/bash",
           "-lc",
-          "echo -e \\"node: $(node -v 2>/dev/null || echo n/a)\\nnpm: $(npm -v 2>/dev/null || echo n/a)\\ngit: $(git --version 2>/dev/null || echo n/a)\\npython3: $(python3 --version 2>/dev/null || echo n/a)\\""
+          "echo -e \"node: $(node -v 2>/dev/null || echo n/a)\nnpm: $(npm -v 2>/dev/null || echo n/a)\ngit: $(git --version 2>/dev/null || echo n/a)\npython3: $(python3 --version 2>/dev/null || echo n/a)\""
         ],
         { cwd: "/workspace" }
       );
