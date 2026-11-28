@@ -38,5 +38,9 @@
       "* /bin/*": "deny",
       "* /sbin/*": "deny"
     }
+  },
+  "server": {
+    "hostname": "0.0.0.0",
+    "mdns": true
   }
 }
