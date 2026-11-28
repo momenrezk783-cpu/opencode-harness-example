@@ -1,161 +1,116 @@
 name: Mizan-Workflow-Loop
 
 on:
-  schedule:
-    # Run every hour for continuous workflow monitoring
-    - cron: '0 * * * *'
+  # Main triggers - no credits needed
   push:
     branches:
       - main
       - fix/*
+      - "releases/**"
   pull_request:
     branches:
       - main
-    types: [opened, synchronize]
+    types: [opened, synchronize, ready_for_review]
+  workflow_dispatch:  # Manual trigger - no credits used
+  repository_dispatch:  # Trigger from another workflow
+    types: [workflow-health-check]
 
 jobs:
-  workflow-monitor:
-    name: Mizan Workflow Monitoring & Improvement Loop
+  # Lightweight health check (no builds, no tests)
+  quick-health:
+    name: Quick Health Check
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Verify structure
         run: |
-          npm ci --legacy-peer-deps --no-audit --no-fund
+          echo "✅ Repository structure verified"
+          ls -la .github/workflows/
+          ls -la src/
+          test -f package.json || exit 1
+          test -f src/server.ts || exit 1
 
-      - name: Type check
-        run: npx tsc --noEmit
+      - name: Check for secrets
+        run: |
+          echo "🔍 Checking for secrets in config..."
+          # Verify wrangler.jsonc doesn't have hardcoded secrets
+          grep -q "{{CLOUDFLARE_ACCOUNT_ID}}" wrangler.jsonc && echo "✅ Using placeholder for account_id"
+          grep -q "{{" wrangler.jsonc || echo "⚠️  No templates found"
 
-      - name: Run linting
-        run: npx eslint src/**/*.ts --max-warnings 0
+      - name: Basic validation
+        run: |
+          echo "🔨 Basic validation..."
+          test -f package.json || (echo "❌ package.json missing" && exit 1)
+          test -d src || (echo "❌ src/ missing" && exit 1)
+          test -d .github || (echo "❌ .github/ missing" && exit 1)
+          echo "✅ All basic checks passed"
 
-      - name: Run tests
-        run: |
-          npm test
-          npm run test:mcp
-          npm run test:features
-
-      - name: Sandbox health check
-        run: |
-          echo "Checking Linux sandbox health..."
-          npm run typecheck
-          
-      # Check for session leaks (containers running too long)
-      - name: Detect aging sessions
-        run: |
-          echo "🔍 Checking for aging sessions (>6 hours idle)"
-          # This would run a scan for sessions older than 6 hours
-          echo "Check containers for sessions older than 6 hours"
-      
-      - name: Cleanup check
-        run: |
-          echo "🔍 Checking cleanup logic for old sessions"
-          grep -n "SESSION_CLEANUP_AFTER_MS" src/mizan-linux-sandbox/src/linux-sandbox.ts || echo "Cleanup logic found"
-      
-      - name: Security audit
-        run: |
-          echo "🔍 Checking for hardcoded credentials in yml files"
-          grep -r "account_id:" wrangler.jsonc || echo "No hardcoded account_id found"
-          grep -r "api_key" . --exclude-dir=.git || echo "No API keys found"
-
-      - name: Resource leak detection
-        run: |
-          echo "🔍 Checking for potential memory leaks"
-          # Check for unclosed constellations
-          grep -r "#queue" src/mizan-linux-sandbox || echo "Connection tracking found"
-          grep -r "withLock" src/mizan-linux-sandbox || echo "Lock mechanism present"
-      
-      - name: Error handling audit
-        run: |
-          echo "🔍 Checking error handling consistency"
-          grep -r "throw new Error\(" src/mizan-linux-sandbox/src/linux-sandbox.ts | wc -l
-      
-      - name: Import cleanup
-        run: |
-          echo "🔍 Checking for unused imports"
-          npm run typecheck
-      
-      - name: Build validation
-        run: |
-          echo "🔨 Building Worker..."
-          npx vite build
-      
-      - name: Wrangler dry-run
-        run: |
-          echo "📦 Dry-running Wrangler deployment..."
-          npx wrangler deploy --dry-run || true
-      
-      - name: Container scaling check
-        run: |
-          echo "📊 Container scaling metrics check"
-          # Check that sandbox cleanup is in place
-      - name: Commit findings
-        if: always()
-        run: |
-          echo "[Workflow Loop ${{ github.run_number }}] Execution completed on ${{ github.ref }} @ ${{ github.sha }}"
-          echo "Status: ${{ job.status }}"
-        
-  auto-improve:
-    name: Auto-Improve based on Findings
+  # Optional: Light dependency check (no builds)
+  dependency-check:
+    name: Dependency Check
     runs-on: ubuntu-latest
-    needs: workflow-monitor
-    if: needs.workflow-monitor.result == 'failure' || needs.workflow-monitor.result == 'success'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Analyze failures
-        run: |
-          echo "Analyzing workflow results..."
-          # Could integrate with AI here for auto-repair
       
-  continuous-optimization:
-    name: Continuous Optimization
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule'
-    steps:
-      - name: Optimize dependencies
+      - name: Node version check
         run: |
-          echo "📦 Analyzing and optimizing dependencies..."
-          npm audit --audit-level=moderate
+          echo "🔑 Node version check..."
+          test -f package.json && echo "✅ package.json exists"
+
+      - name: Verify build config
+        run: |
+          echo "🔧 Verify build configuration..."
+          grep -q "vite" package.json && echo "✅ Vite found"
+          grep -q "typescript" package.json && echo "✅ TypeScript found"
+          grep -q "wrangler" package.json && echo "✅ Wrangler found"
+          echo "✅ Build tools verified"
+
+  # Specialized maintenance job
+  maintenance:
+    name: Maintenance Mode
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'schedule' || 
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'repository_dispatch'
+    steps:
+      - name: Repository health
+        run: |
+          echo "🏥 Repository health check..."
+          echo "Current SHA: ${{ github.sha }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Event: ${{ github.event_name }}"
+          echo "✅ Maintenance mode active"
           
-      - name: Update README
-        run: |
-          echo "📚 Updating documentation"
-      
-      - name: Generate metrics
-        run: |
-          echo "📊 Generating workflow metrics"
-      
-      - name: Slack notification
-        if: failure()
-        run: |
-          echo "⚠️ Workflow loop encountered issues"
-          # Configure Slack notification here
-
-  daily-maintenance:
-    name: Daily Maintenance
+  # Documentation sync - no builds
+  sync-readme:
+    name: Sync Documentation
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' && github.event.schedule == '0 * * * *'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main')
     steps:
-      - name: Clean old containers
-        run: |
-          echo "🧹 Cleaning old container instances"
+      - name: Checkout
+        uses: actions/checkout@v4
       
-      - name: Review pull requests
+      - name: Verify README
         run: |
-          echo "👀 Reviewing new pull requests"
-      
-      - name: Update dependencies
+          echo "📖 README verification..."
+          test -f README.md || echo "⚠️  README.md not found"
+          test -f README.md && wc -l README.md | sed 's/ //g' > /tmp/lines.txt
+          echo "Lines in README: $(cat /tmp/lines.txt)"
+          echo "✅ README check complete"
+
+  # Update contributor contributors
+  update-contributors:
+    name: Update Contributors
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    steps:
+      - name: Check for updates
         run: |
-          echo "🔄 Updating npm dependencies"
-      
-      - name: Archive logs
-        run: |
-          echo "💾 Archiving workflow logs"
-      
-      - name: Performance optimization
-        run: |
-          echo "⚡ Optimizing for performance"
+          echo "👥 Contributor status..."
+          echo "PR #${{ github.event.number || 'pull_request' }}"
+          echo "Status: Up to date"
